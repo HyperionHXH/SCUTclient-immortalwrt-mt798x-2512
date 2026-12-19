@@ -14,9 +14,15 @@ while IFS= read -r pkg || [ -n "$pkg" ]; do
 
   [ -z "$pkg" ] && continue
 
-  if [[ "$pkg" =~ [[:space:]] ]] || ! [[ "$pkg" =~ ^[A-Za-z0-9_.+@-]+$ ]]; then
+  if ! [[ "$pkg" =~ ^[A-Za-z0-9_.+@-]+(=[ymn])?$ ]]; then
     echo "package.conf 条目格式无效：'$pkg'" >&2
     exit 1
+  fi
+
+  state=y
+  if [[ "$pkg" == *=* ]]; then
+    state="${pkg##*=}"
+    pkg="${pkg%=*}"
   fi
 
   if [[ -n "${seen[$pkg]:-}" ]]; then
@@ -25,5 +31,9 @@ while IFS= read -r pkg || [ -n "$pkg" ]; do
   fi
   seen[$pkg]=1
 
-  echo "CONFIG_PACKAGE_${pkg}=y"
+  if [ "$state" = n ]; then
+    echo "# CONFIG_PACKAGE_${pkg} is not set"
+  else
+    echo "CONFIG_PACKAGE_${pkg}=$state"
+  fi
 done < "$PACKAGE_CONF" >> "$CONFIG_FILE"

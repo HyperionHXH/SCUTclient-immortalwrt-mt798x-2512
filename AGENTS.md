@@ -24,7 +24,7 @@
 
 ## 编译策略
 
-当前策略是：GitHub Actions 手动编译为主，本地 WSL 只作为排错和复现参考。workflow 默认编译 `mt7981-ax3000` 分组；只有明确输入 `all` 时，才会展开 `profile_groups.conf` 里的全部 3 个分组。
+当前策略是：GitHub Actions 手动编译为主，本地 WSL 只作为排错和复现参考。两条路径均显式指定已确认分区布局的单一设备 profile，不接受分组或 `all`。
 
 workflow 必须保持手动触发，不允许添加自动 `push` 触发。
 
@@ -55,18 +55,12 @@ profile|artifact-dir|description
 
 `profile` 必须匹配 `target/linux/mediatek/image/filogic.mk` 里的 `define Device/<profile>`。
 
-编译分组写在 `profile_groups.conf`，格式是：
-
-```text
-group|artifact-dir|profiles|description
-```
-
-组内 `profiles` 使用空格分隔，并通过 OpenWrt multi-profile 一次构建，避免每台设备重复编译同一套工具链。
+编译入口只接受一个设备 profile；不要把 `profile_groups.conf` 的历史分组用作编译输入。
 
 ## 插件列表
 
-额外插件写在 `package.conf`，每行一个包名，不带 `CONFIG_PACKAGE_` 前缀，也不带 `=y`。
+额外插件写在 `package.conf`，每行一个包名，不带 `CONFIG_PACKAGE_` 前缀。默认内置，`=m` 编译到签名附加包而不写入固件，`=n` 禁用。
 
-`02_add_package.sh` 会检查包名格式和重复项。`03_validate_packages.sh` 会在 `make defconfig` 后检查所有请求的包是否真的被启用。
+`02_add_package.sh` 检查包名和重复项。`03_validate_packages.sh` 在 `make defconfig` 后检查实际选择状态。
 
 每次 `make defconfig` 后都要运行 `06_validate_target_config.sh <profile>`；否则格式错误的 Kconfig 符号可能静默退回到其他默认设备。

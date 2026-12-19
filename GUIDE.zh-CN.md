@@ -21,13 +21,13 @@
 
 ## 插件
 
-编辑 `package.conf`，每行写一个包名。不要写 `CONFIG_PACKAGE_` 前缀，也不要写 `=y`。
+编辑 `package.conf`，每行写一个包名。默认内置，`=m` 为可选 APK，`=n` 为禁用。不写 `CONFIG_PACKAGE_` 前缀。
 
 25.12 相比 23.05 的包名差异：
 
 - WireGuard 的 LuCI 支持是 `luci-proto-wireguard`。
 - Socat 直接选择 `socat`。
-- Passwall 26.7.1 没有单独的 `luci-app-passwall_INCLUDE_tuic_client`，TUIC 通过 Sing-Box 支持处理。
+- PassWall 内置；OpenClash、Nikki 和共享的 Mihomo 核心由同次构建的签名附加包提供。
 
 ## 设备 Profile
 
@@ -41,7 +41,7 @@ profile|artifact-dir|description
 
 `profile` 必须匹配官方源码 `target/linux/mediatek/image/filogic.mk` 里的 `define Device/<profile>`。
 
-`profile_groups.conf` 用来把多个 profile 合成一个编译组。组内 profile 会在同一个 OpenWrt multi-profile 构建里一起编译，避免每台设备重复编译一遍工具链。
+每次只编译一个已确认分区布局的 profile。
 
 ## GitHub Actions
 
@@ -49,11 +49,7 @@ profile|artifact-dir|description
 
 手动运行 workflow：`MT798x 25.12 手动编译`。
 
-- 默认 `build_target=mt7981-ax3000`：编译 MT7981 / AX3000 这一组设备。
-- `build_target=<group>`：编译 `profile_groups.conf` 里的某个分组。
-- `build_target=<profile>`：只编译一个已列出的 profile。
-- `build_target=custom` 加 `custom_profile=<profile>`：编译一个没列出、但官方源码存在的 profile。
-- `build_target=all`：编译 `profile_groups.conf` 里的全部 3 个分组。
+填写 `build_target` 为当前实机的精确 profile。没有确认机型和布局前，不选择镜像。
 
 确保仓库设置中启用了：
 
@@ -69,21 +65,16 @@ workflow 只有 `workflow_dispatch`，不能因为 push 自动运行。
 
 ```bash
 cd /home/miunah/my_project/mt798x_build_2512
-git clone --depth=1 -b openwrt-25.12 https://github.com/immortalwrt/immortalwrt.git openwrt
-bash build_all.sh
+BUILD_TARGET='填写已确认的 profile' bash build_all.sh
 ```
 
-只编译一个分组：
+## 从 23.05 迁移
 
-```bash
-BUILD_TARGET=mt7981-ax3000 bash build_all.sh
-```
-
-只编译一个 profile：
-
-```bash
-BUILD_TARGET=cmcc_rax3000m bash build_all.sh
-```
+1. 刷机前，把系统配置和 USB 数据备份到电脑并验证归档；把旧系统同分区布局的救援镜像留在电脑。独立 Wi-Fi 或手机热点负责上网，网线负责接路由器 LAN；电脑以太网此时不设默认网关。实机确认救援入口可用。各检查缺一不可。
+2. 旧 extroot 保留作回滚，不在旧盘上直接格式化。先校验 sysupgrade 文件的 SHA-256 和 `sysupgrade -T`，再按该机型的升级流程干净启动 25.12；首启不挂旧 extroot，不导入整份 23.05 备份，不强刷。
+3. 在新系统上重建 LAN/Wi-Fi、校验有线和直连 DNS，再按现有 WAN 配置恢复 SCUT Client。旧 `/etc/config/network`、`wireless`、`firewall` 仅作参考；对照新默认配置逐项恢复。先检查旧 `rc.local`、cron、自动重启和自定义脚本，再启用；不要把旧脚本作为新系统首启任务直接执行。
+4. 用新分区或第二只 USB 创建干净的 extroot。按磁盘 UUID 绑定，复制**新系统**的 overlay 并在重启后确认 `/overlay` 的来源、可用空间和写入持久性。旧 USB 的用户数据逐项恢复，旧 overlay 上的二进制、库、软件包数据库及白化标记不合并。
+5. 新 extroot 验收后，解包**同一次构建**的 `*-proxy-addon.7z` 到新 USB 的目录。运行 `sha256sum -c sha256sums` 后，可用 `apk --no-network --repositories-file /dev/null --repository "file://$PWD/packages.adb" add luci-app-nikki luci-app-openclash` 安装两个客户端（在解包目录运行；不关闭签名检查）。先测试一个 LAN 客户端，任一时刻只启用一个透明代理，保留校园网认证和设备管理直连。
 
 ## 已知 25.12 修复
 

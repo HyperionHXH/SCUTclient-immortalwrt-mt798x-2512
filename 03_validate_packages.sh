@@ -44,18 +44,28 @@ while IFS= read -r pkg || [ -n "$pkg" ]; do
   [ -z "$pkg" ] && continue
   ((requested += 1))
 
-  if ! grep -Fqx "CONFIG_PACKAGE_${pkg}=y" "$CONFIG_FILE"; then
-    missing+=("$pkg")
+  state=y
+  if [[ "$pkg" == *=* ]]; then
+    state="${pkg##*=}"
+    pkg="${pkg%=*}"
+  fi
+  if [ "$state" = n ]; then
+    require_disabled "$pkg"
+  elif ! grep -Fqx "CONFIG_PACKAGE_${pkg}=$state" "$CONFIG_FILE"; then
+    missing+=("$pkg=$state")
   fi
 done < "$PACKAGE_CONF"
 
 if (( ${#missing[@]} > 0 )); then
-  echo "make defconfig 后，下面这些请求的包没有被启用：" >&2
+  echo "make defconfig 后，下面这些包没有采用请求的状态：" >&2
   printf '  - %s\n' "${missing[@]}" >&2
   echo "请检查包名、ImmortalWrt 25.12 分支支持情况和依赖关系。" >&2
   exit 1
 fi
 
+require_enabled block-mount
+require_enabled kmod-fs-ext4
+require_enabled e2fsprogs
 require_enabled luci-app-sqm
 require_enabled sqm-scripts
 require_enabled kmod-sched-cake

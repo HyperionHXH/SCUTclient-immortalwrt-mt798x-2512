@@ -3,9 +3,13 @@ set -euo pipefail
 
 OPENWRT_DIR="${1:-${OPENWRT_DIR:-$PWD}}"
 WRAPPER_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-EXPECTED_SOURCE_COMMIT="${REPO_COMMIT:-1cfeb3edade40fe2dfec59c21381de1d8e361100}"
+EXPECTED_SOURCE_COMMIT="${REPO_COMMIT:-4fc16f2985a358bd43bb522e43f05395fcbd6ed5}"
 DTS="$OPENWRT_DIR/target/linux/mediatek/dts/mt7981b-honor-fur-602.dts"
 IMAGE_MK="$OPENWRT_DIR/target/linux/mediatek/image/filogic.mk"
+GLOBAL_IMAGE_MK="$OPENWRT_DIR/include/image.mk"
+KERNEL_CONFIG="$OPENWRT_DIR/target/linux/generic/config-6.12"
+SQUASHFS_TOOL_MAKEFILE="$OPENWRT_DIR/tools/squashfs4/Makefile"
+FEEDS_CONF_DEFAULT="$OPENWRT_DIR/feeds.conf.default"
 NETWORK_FILE="$OPENWRT_DIR/target/linux/mediatek/filogic/base-files/etc/board.d/02_network"
 UPGRADE_FILE="$OPENWRT_DIR/target/linux/mediatek/filogic/base-files/lib/upgrade/platform.sh"
 DOWNLOAD_SCRIPT="$OPENWRT_DIR/scripts/download.pl"
@@ -61,6 +65,10 @@ actual_commit="$(git -C "$OPENWRT_DIR" rev-parse HEAD)"
 
 require_file "$DTS"
 require_file "$IMAGE_MK"
+require_file "$GLOBAL_IMAGE_MK"
+require_file "$KERNEL_CONFIG"
+require_file "$SQUASHFS_TOOL_MAKEFILE"
+require_file "$FEEDS_CONF_DEFAULT"
 require_file "$NETWORK_FILE"
 require_file "$UPGRADE_FILE"
 require_file "$DOWNLOAD_SCRIPT"
@@ -73,6 +81,42 @@ grep -Fq '/etc/init.d/haproxy disable' "$HAPROXY_DEFAULTS" || \
   fail "未默认禁用 HAProxy 示例服务"
 grep -Fq '/etc/init.d/haproxy stop' "$HAPROXY_DEFAULTS" || \
   fail "未停止 HAProxy 示例服务"
+
+[ ! -e "$OPENWRT_DIR/feeds.conf" ] || \
+  fail "存在自定义 feeds.conf，基础 feed 应使用上游 feeds.conf.default"
+awk '
+  /^[[:space:]]*$/ || /^[[:space:]]*#/ { next }
+  /^src-git [a-z]+ https:\/\/[^ ]+\^[0-9a-f]+$/ {
+    split($3, parts, "\\^")
+    if (length(parts[2]) == 40) { count++; next }
+  }
+  { bad = 1 }
+  END { exit !(count == 5 && !bad) }
+' "$FEEDS_CONF_DEFAULT" || fail "feeds.conf.default 未使用上游固定提交"
+
+grep -Fq 'CONFIG_VERSION_NUMBER="25.12.2"' "$WRAPPER_DIR/04_make_profile_config.sh" || \
+  fail "CONFIG_VERSION_NUMBER 未匹配 v25.12.2"
+grep -Fq 'CONFIG_VERSION_REPO="https://downloads.immortalwrt.org/releases/25.12.2"' \
+  "$WRAPPER_DIR/04_make_profile_config.sh" || \
+  fail "CONFIG_VERSION_REPO 未匹配 v25.12.2 稳定包仓库"
+grep -Fq 'CONFIG_TARGET_SQUASHFS_BLOCK_SIZE=256' "$WRAPPER_DIR/04_make_profile_config.sh" || \
+  fail "04_make_profile_config.sh 未固定 SquashFS 块大小"
+if grep -Fq 'CONFIG_TARGET_SQUASHFS_XZ' "$WRAPPER_DIR/04_make_profile_config.sh"; then
+  fail "04_make_profile_config.sh 仍使用无效的 CONFIG_TARGET_SQUASHFS_XZ"
+fi
+
+grep -Fq 'ifeq ($(BOARD)/$(SUBTARGET),mediatek/filogic)' "$GLOBAL_IMAGE_MK" || \
+  fail "include/image.mk 缺少 filogic 强制 XZ 覆盖"
+grep -Fxq '  SQUASHFSCOMP := xz $(LZMA_XZ_OPTIONS)' "$GLOBAL_IMAGE_MK" || \
+  fail "include/image.mk 未对 filogic 启用 XZ"
+grep -Fq 'LZMA_XZ_OPTIONS := -Xpreset 9 -Xe' "$GLOBAL_IMAGE_MK" || \
+  fail "include/image.mk 的 XZ 参数被改动"
+grep -Fq 'CONFIG_SQUASHFS_XZ=y' "$KERNEL_CONFIG" || \
+  fail "内核未启用 SquashFS XZ 解压"
+grep -Fq 'XZ_SUPPORT=1' "$SQUASHFS_TOOL_MAKEFILE" || \
+  fail "host mksquashfs 未启用 XZ 支持"
+grep -Fq 'XZ_EXTENDED_OPTIONS=1' "$SQUASHFS_TOOL_MAKEFILE" || \
+  fail "host mksquashfs 未启用 XZ 扩展参数（-Xpreset/-Xe）"
 
 grep -Fq -- '--speed-limit 1024 --speed-time 30 --max-time 300' "$DOWNLOAD_SCRIPT" || \
   fail "download.pl 缺少低速连接和单次下载时限"

@@ -4,7 +4,17 @@ set -e -o pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 OPENWRT_DIR="${OPENWRT_DIR:-$(pwd)}"
 SCUTCLIENT_COMMIT="d9d618be97870813252b5ce7540f6a4ea4c22ab0"
+SCUT_UNICOM_COMMIT="bde48b51e2d85f0e829ba2ef4d60c46a7c079c71"
 DOWNLOAD_PATCH="$SCRIPT_DIR/patches/2512/build-system/download-reliability.patch"
+
+clone_pinned() {
+  local repo="$1" commit="$2" dest="$3"
+  rm -rf -- "$dest"
+  git init -q "$dest"
+  git -C "$dest" fetch --depth=1 "https://github.com/$repo.git" "$commit"
+  git -C "$dest" checkout --detach FETCH_HEAD
+  [ "$(git -C "$dest" rev-parse HEAD)" = "$commit" ]
+}
 
 cd "$OPENWRT_DIR"
 
@@ -18,18 +28,6 @@ else
   exit 1
 fi
 
-# 默认关闭 dnsmasq 的重绑定保护（LuCI 的"重绑定保护"开关）。
-REBIND_PATCH="$SCRIPT_DIR/patches/2512/build-system/dnsmasq-no-rebind.patch"
-if git apply --reverse --check "$REBIND_PATCH" >/dev/null 2>&1; then
-  echo "dnsmasq 重绑定保护补丁已经应用。"
-elif git apply --check "$REBIND_PATCH"; then
-  git apply "$REBIND_PATCH"
-  echo "已应用 dnsmasq 重绑定保护补丁。"
-else
-  echo "错误：dnsmasq 重绑定保护补丁与当前源码不匹配。" >&2
-  exit 1
-fi
-
 for patch_script in "$SCRIPT_DIR"/patches/2512/*.sh; do
   [ -e "$patch_script" ] || continue
   bash "$patch_script" "$OPENWRT_DIR"
@@ -37,53 +35,50 @@ done
 
 ./scripts/feeds update -a
 
-# ---- passwall 核心组件改为编译时拉取上游最新版 ----
-# luci-app-passwall 由 immortalwrt/luci openwrt-25.12 feed 维护（26.x，
-# 跟随上游），保持不动。但 packages feed 里的核心组件落后上游
-# （xray 停在 26.3.27，新版 xray 需要 Go 1.27 而 feed 只有 1.26）。
-# 这里把 25.12 feed 原生的 lang/golang 体系升级到 1.27（25.12 的
-# bootstrap 1.24.13 正好是 Go 1.27 的官方引导版本；注意不能直接搬
-# immortalwrt/packages master 的 golang 体系——它依赖 master buildroot
-# 的宏，在 25.12 上 host 工具链会静默退化成 bootstrap 1.24.13），
-# 然后删除 feed 里落后的核心组件，改用 xiaorouji/openwrt-passwall-packages
-# main 分支。
-echo ">> 升级 feeds/packages/lang/golang 到 Go 1.27（保持包名避免索引扰动）..."
-# 关键：目录名/包名保持 golang1.26 不动（feeds 包索引按包名生成，改名会让
-# 重扫后的索引静默丢失大量无关包），只把包内构建的 Go 版本换成 1.27.0。
+# Xray 26.11.9 需要 Go 1.27。沿用官方 25.12 的构建规则，
+# 同步更新工具链目录、包名和版本；不会引入 master buildroot 的宏。
+go_dir=feeds/packages/lang/golang
+if [ -d "$go_dir/golang1.26" ]; then
+  mv -T "$go_dir/golang1.26" "$go_dir/golang1.27"
+fi
+rm -f package/feeds/packages/golang1.26
 sed -i \
-  -e 's/^GO_VERSION_MAJOR_MINOR:=1.26/GO_VERSION_MAJOR_MINOR:=1.27/' \
-  -e 's/^GO_VERSION_PATCH:=8/GO_VERSION_PATCH:=0/' \
-  -e 's|^PKG_HASH:=.*|PKG_HASH:=7002403d7cc44529ef6d26f69a44818263395ead7c16c05a5808ae047ebeb0e5|' \
-  feeds/packages/lang/golang/golang1.26/Makefile
-# 所有 Go 包构建时的 PATH 使用 GO_DEFAULT_VERSION 指向的工具链目录
-sed -i 's/^GO_DEFAULT_VERSION:=1.26/GO_DEFAULT_VERSION:=1.27/' \
-  feeds/packages/lang/golang/golang-values.mk
-# 元包（golang）按包名声明 host 依赖；实际目录名仍是 golang1.26，硬编码对齐
-sed -i 's|^HOST_BUILD_DEPENDS:=.*|HOST_BUILD_DEPENDS:=golang1.26/host|' \
-  feeds/packages/lang/golang/golang/Makefile
-grep -n "GO_VERSION_MAJOR_MINOR\|GO_DEFAULT_VERSION\|HOST_BUILD_DEPENDS" \
-  feeds/packages/lang/golang/golang1.26/Makefile feeds/packages/lang/golang/golang-values.mk \
-  feeds/packages/lang/golang/golang/Makefile | head -6
+  -e 's/^PKG_NAME:=golang1\.26$/PKG_NAME:=golang1.27/' \
+  -e 's/^GO_VERSION_MAJOR_MINOR:=1\.26$/GO_VERSION_MAJOR_MINOR:=1.27/' \
+  -e 's/^GO_VERSION_PATCH:=8$/GO_VERSION_PATCH:=5/' \
+  -e 's|^PKG_HASH:=.*|PKG_HASH:=72b8bac669666b1a72706f0703babf8936f316183afd4cdc479adb2a59b34779|' \
+  "$go_dir/golang1.27/Makefile"
+sed -i 's/^GO_DEFAULT_VERSION:=1\.26$/GO_DEFAULT_VERSION:=1.27/' "$go_dir/golang-values.mk"
+sed -i 's|^HOST_BUILD_DEPENDS:=golang1\.26/host$|HOST_BUILD_DEPENDS:=golang$(PKG_VERSION)/host|' "$go_dir/golang/Makefile"
+grep -Fxq 'HOST_BUILD_DEPENDS:=golang$(PKG_VERSION)/host' "$go_dir/golang/Makefile"
+grep -qx 'PKG_NAME:=golang1.27' "$go_dir/golang1.27/Makefile"
+grep -qx 'GO_VERSION_MAJOR_MINOR:=1.27' "$go_dir/golang1.27/Makefile"
+grep -qx 'GO_VERSION_PATCH:=5' "$go_dir/golang1.27/Makefile"
+grep -qx 'GO_DEFAULT_VERSION:=1.27' "$go_dir/golang-values.mk"
 
-echo ">> 删除 feeds 里落后的 passwall 核心组件（改用上游 main 分支）..."
-for pw_pkg in chinadns-ng dns2socks geoview hysteria ipt2socks microsocks naiveproxy \
-              shadow-tls shadowsocks-rust shadowsocksr-libev simple-obfs sing-box tcping \
-              v2ray-geodata v2ray-plugin xray-core xray-plugin; do
-  rm -rf "feeds/packages/net/$pw_pkg"
+# PassWall 26.12.13-1；核心 Xray 26.11.9、Sing-box 1.14.10、Hysteria 2.14.1。
+clone_pinned Openwrt-Passwall/openwrt-passwall-packages bebbcc24c9d6b2736763d0b35f478ca294d4d52c package/passwall-packages
+for makefile in package/passwall-packages/*/Makefile; do
+  rm -rf -- "feeds/packages/net/$(basename "$(dirname "$makefile")")"
 done
+rm -rf feeds/luci/applications/{luci-app-passwall,luci-app-openclash,luci-app-nikki} feeds/luci/themes/luci-theme-argon
+clone_pinned Openwrt-Passwall/openwrt-passwall e4b4564e867e170708c122ab21481b4966401afd package/passwall
+clone_pinned vernesong/OpenClash e553e82e01c697aefbe1555261a503f425e00ccd package/openclash  # v0.48.002
+clone_pinned nikkinikki-org/OpenWrt-nikki 2f47af550bc2562f103b4966f494e456b0e0b931 package/nikki  # v1.27.0 / Mihomo v1.19.35
+rm -rf package/nikki/mihomo-alpha feeds/packages/net/{nikki,mihomo,mihomo-meta,mihomo-alpha}
 
-echo ">> 克隆 xiaorouji/openwrt-passwall-packages (main) ..."
-rm -rf package/passwall-packages
-git clone --depth=1 -b main \
-  https://github.com/xiaorouji/openwrt-passwall-packages.git package/passwall-packages
+# OpenClash 默认在持久目录找 Clash Meta；与 Nikki 共用同一份已签名 Mihomo。
+openclash_makefile=package/openclash/luci-app-openclash/Makefile
+sed -i \
+  -e '/^PKG_BUILD_DIR:=/a PKG_BUILD_DEPENDS:=luci-base/host' \
+  -e 's/^\([[:space:]]*DEPENDS:=\)/\1+mihomo-meta /' \
+  -e '/luasrc\/\* .*\/usr\/lib\/lua\/luci\//a\	$(INSTALL_DIR) $(1)/etc/openclash/core\n\tln -s /usr/bin/mihomo $(1)/etc/openclash/core/clash_meta' \
+  "$openclash_makefile"
+grep -Fq '+mihomo-meta' "$openclash_makefile"
+grep -Fq 'ln -s /usr/bin/mihomo $(1)/etc/openclash/core/clash_meta' "$openclash_makefile"
 
-rm -rf package/luci-theme-argon
-git clone --depth=1 https://github.com/jerrykuku/luci-theme-argon.git package/luci-theme-argon
-
-rm -rf feeds/luci/applications/luci-app-scutclient
-git clone https://github.com/hanwckf/luci-app-scutclient.git feeds/luci/applications/luci-app-scutclient
-git -C feeds/luci/applications/luci-app-scutclient checkout --detach "$SCUTCLIENT_COMMIT"
-[ "$(git -C feeds/luci/applications/luci-app-scutclient rev-parse HEAD)" = "$SCUTCLIENT_COMMIT" ]
+clone_pinned jerrykuku/luci-theme-argon 0968f7ab22571b45ab28b3950b566740dc303062 package/luci-theme-argon
+clone_pinned hanwckf/luci-app-scutclient "$SCUTCLIENT_COMMIT" feeds/luci/applications/luci-app-scutclient
 git -C feeds/luci/applications/luci-app-scutclient apply \
   "$SCRIPT_DIR/patches/2512/luci-app-scutclient-modern-luci.patch"
 bash "$SCRIPT_DIR/scripts/validate_scutclient.sh" \
@@ -91,11 +86,15 @@ bash "$SCRIPT_DIR/scripts/validate_scutclient.sh" \
 
 rm -rf package/scut-unicom
 mkdir -p package/scut-unicom
-wget --tries=5 --timeout=30 \
-  https://raw.githubusercontent.com/wykdg/route_script/master/scut-unicom/Makefile \
-  -O package/scut-unicom/Makefile
+scut_source="$(mktemp -d)"
+(clone_pinned wykdg/route_script "$SCUT_UNICOM_COMMIT" "$scut_source" && \
+  install -m 0644 "$scut_source/scut-unicom/Makefile" package/scut-unicom/Makefile)
+rm -rf -- "$scut_source"
 sed -i \
-  -e 's#^PKG_RELEASE:=$(shell date "+%Y-%m-%d")#PKG_VERSION:=$(shell date "+%Y%m%d")\nPKG_RELEASE:=1#' \
+  -e 's#^PKG_RELEASE:=$(shell date "+%Y-%m-%d")#PKG_VERSION:=20230410\nPKG_RELEASE:=1#' \
+  -e "s#route_script/master/#route_script/$SCUT_UNICOM_COMMIT/#g" \
+  -e '/define Download\/route/,/^endef/s/HASH:=skip/HASH:=4bbf7a69720d828e9457dd8e7170e6b7557c2ec10622659f0be72a298b7cd646/' \
+  -e '/define Download\/script/,/^endef/s/HASH:=skip/HASH:=b7d3dad634be2bb7506d0a7b15ed85e03fa574773ba0589dc8e3dca2e841f307/' \
   -e 's#^  VERSION:=$(PKG_RELEASE)#  VERSION:=$(PKG_VERSION)-r$(PKG_RELEASE)#' \
   package/scut-unicom/Makefile
 
@@ -149,6 +148,7 @@ fi
 
 rm -rf package/luci-app-tailscale
 
+./scripts/feeds update -i packages luci
 ./scripts/feeds install -a
 
 # Passwall 需要 haproxy 二进制，但系统自带的示例服务不应在首启时常驻。
@@ -170,11 +170,6 @@ if [ -f package/base-files/files/etc/rc.local ] && \
    ! grep -q 'scut_unicom/add_route.sh server_ip username password' package/base-files/files/etc/rc.local; then
   sed -i '/^exit 0/i # 如果要使用联通加速，取消下一行注释并填好参数\n#sleep 10 && /usr/share/scut_unicom/add_route.sh server_ip username password' \
     package/base-files/files/etc/rc.local
-fi
-
-ttyd_config="feeds/packages/utils/ttyd/files/ttyd.config"
-if [ -f "$ttyd_config" ]; then
-  sed -i "s#option command '/bin/login'#option command '/bin/login -f root'#" "$ttyd_config"
 fi
 
 default_settings="package/emortal/default-settings/files/99-default-settings"

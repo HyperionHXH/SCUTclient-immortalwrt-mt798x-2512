@@ -1,117 +1,43 @@
 name: MT798x 25.12 手动编译
-run-name: MT798x 25.12 - ${{ inputs.build_target || 'mt7981-ax3000' }}
+run-name: MT798x 25.12 - ${{ inputs.build_target }}
 
 env:
   REPO_URL: https://github.com/immortalwrt/immortalwrt.git
   REPO_BRANCH: openwrt-25.12
-  REPO_COMMIT: 1cfeb3edade40fe2dfec59c21381de1d8e361100
+  REPO_COMMIT: 4fc16f2985a358bd43bb522e43f05395fcbd6ed5
 
 on:
   workflow_dispatch:
     inputs:
       build_target:
-        description: 要编译的分组或设备 profile
+        description: 实机已确认的单一设备 profile（包含实际分区布局）
         required: true
-        default: mt7981-ax3000
-        type: string
-      custom_profile:
-        description: 仅在 build_target 为 custom 时使用
-        required: false
         type: string
 
 permissions:
   contents: write
 
 jobs:
-  prepare-matrix:
-    runs-on: ubuntu-22.04
-    outputs:
-      matrix: ${{ steps.matrix.outputs.matrix }}
-    steps:
-      - name: 拉取本仓库
-        uses: actions/checkout@v5
-
-      - name: 生成编译矩阵
-        id: matrix
-        env:
-          BUILD_TARGET: ${{ inputs.build_target || 'mt7981-ax3000' }}
-          CUSTOM_PROFILE: ${{ inputs.custom_profile }}
-        run: |
-          set -e -o pipefail
-          selected="$BUILD_TARGET"
-          if [ "$selected" = "custom" ]; then
-            selected="$CUSTOM_PROFILE"
-            if [ -z "$selected" ]; then
-              echo "build_target=custom 时必须填写 custom_profile" >&2
-              exit 1
-            fi
-          fi
-
-          if [ "$selected" = "all" ]; then
-            awk -F'|' '
-              /^[[:space:]]*$/ || /^[[:space:]]*#/ { next }
-              {
-                gsub(/^[ \t]+|[ \t]+$/, "", $1)
-                gsub(/^[ \t]+|[ \t]+$/, "", $2)
-                gsub(/^[ \t]+|[ \t]+$/, "", $3)
-                printf "%s%s", sep, "{\"target\":\"" $1 "\",\"artifact_subdir\":\"" $2 "\",\"profiles\":\"" $3 "\"}"
-                sep=","
-              }
-              END { printf "\n" }
-            ' profile_groups.conf > matrix-items.txt
-          else
-            group_line="$(awk -F'|' -v p="$selected" '
-              /^[[:space:]]*$/ || /^[[:space:]]*#/ { next }
-              {
-                gsub(/^[ \t]+|[ \t]+$/, "", $1)
-                gsub(/^[ \t]+|[ \t]+$/, "", $2)
-                gsub(/^[ \t]+|[ \t]+$/, "", $3)
-                if ($1 == p) { print $1 "|" $2 "|" $3; found=1 }
-              }
-              END { if (!found) exit 1 }
-            ' profile_groups.conf || true)"
-            if [ -n "$group_line" ]; then
-              target="$(printf '%s' "$group_line" | cut -d'|' -f1)"
-              artifact_subdir="$(printf '%s' "$group_line" | cut -d'|' -f2)"
-              profiles="$(printf '%s' "$group_line" | cut -d'|' -f3)"
-              printf '{"target":"%s","artifact_subdir":"%s","profiles":"%s"}\n' "$target" "$artifact_subdir" "$profiles" > matrix-items.txt
-            else
-              artifact_subdir="$(awk -F'|' -v p="$selected" '
-                /^[[:space:]]*$/ || /^[[:space:]]*#/ { next }
-                {
-                  gsub(/^[ \t]+|[ \t]+$/, "", $1)
-                  gsub(/^[ \t]+|[ \t]+$/, "", $2)
-                  if ($1 == p) { print $2; found=1 }
-                }
-                END { if (!found) exit 1 }
-              ' profiles.conf || true)"
-              artifact_subdir="${artifact_subdir:-mediatek/filogic}"
-              printf '{"target":"%s","artifact_subdir":"%s","profiles":"%s"}\n' "$selected" "$artifact_subdir" "$selected" > matrix-items.txt
-            fi
-          fi
-
-          matrix="$(printf '{"include":[%s]}' "$(cat matrix-items.txt)")"
-          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
-          echo "$matrix"
-
   build:
-    needs: prepare-matrix
     runs-on: ubuntu-22.04
     timeout-minutes: 355
 
-    strategy:
-      fail-fast: false
-      matrix: ${{ fromJSON(needs.prepare-matrix.outputs.matrix) }}
-
     env:
-      BUILD_TARGET: ${{ matrix.target }}
-      PROFILES: ${{ matrix.profiles }}
-      ARTIFACT_SUBDIR: ${{ matrix.artifact_subdir }}
+      BUILD_TARGET: ${{ inputs.build_target }}
+      PROFILES: ${{ inputs.build_target }}
+      ARTIFACT_SUBDIR: mediatek/filogic
       GOPROXY: https://goproxy.cn,direct
 
     steps:
       - name: 拉取本仓库
         uses: actions/checkout@v5
+
+      - name: 检查单设备参数
+        run: |
+          if [[ ! "$BUILD_TARGET" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || [ "$BUILD_TARGET" = all ]; then
+            echo '只接受一个完整的设备 profile。' >&2
+            exit 1
+          fi
 
       - name: 安装编译依赖
         env:
@@ -180,9 +106,9 @@ jobs:
         uses: actions/cache@v5
         with:
           path: openwrt/dl
-          key: ${{ runner.os }}-${{ env.REPO_BRANCH }}-dl-${{ hashFiles('package.conf', '01_prepare.sh') }}
+          key: ${{ runner.os }}-${{ env.REPO_COMMIT }}-dl-${{ hashFiles('package.conf', '01_prepare.sh') }}
           restore-keys: |
-            ${{ runner.os }}-${{ env.REPO_BRANCH }}-dl-
+            ${{ runner.os }}-${{ env.REPO_COMMIT }}-dl-
 
       - name: 下载源码包
         run: |
@@ -209,9 +135,9 @@ jobs:
           find "$target_dir" -maxdepth 1 -type f -printf '%p\n' | sort
 
           mapfile -t images < <(find "$target_dir" -maxdepth 1 -type f \
-            \( -name '*factory*' -o -name '*sysupgrade*' -o -name '*.manifest' \) | sort)
-          if [ "${#images[@]}" -eq 0 ]; then
-            echo "在 openwrt/bin/targets/${ARTIFACT_SUBDIR} 下没有找到固件产物" >&2
+            \( -name "*-${BUILD_TARGET}-*factory*" -o -name "*-${BUILD_TARGET}-*sysupgrade*" -o -name "*-${BUILD_TARGET}.manifest" \) | sort)
+          if ! printf '%s\n' "${images[@]}" | grep -Fq '-sysupgrade.'; then
+            echo "在 $target_dir 下没有找到 sysupgrade 镜像" >&2
             exit 1
           fi
           cp "${images[@]}" artifact/
@@ -221,9 +147,19 @@ jobs:
             7z a -t7z -m0=lzma2 -mx=9 -md=256m -mfb=273 -ms=on -mmt=on -myx=9 "../${image_name}.7z" .
           )
 
-          release_artifacts="${image_name}.7z"
-          mapfile -t install_images < <(find "$target_dir" -maxdepth 1 -type f \
-            \( -name '*recovery*' -o -name '*preloader*' -o -name '*bl31*' -o -name '*fip*' -o -name '*gpt*' \) | sort)
+          shopt -s nullglob
+          manifests=(artifact/*.manifest)
+          test "${#manifests[@]}" -eq 1
+          bash scripts/package_proxy_addons.sh openwrt "${manifests[0]}" proxy-addon
+          (
+            cd proxy-addon
+            7z a -t7z -m0=lzma2 -mx=9 -md=256m -mfb=273 -ms=on -mmt=on -myx=9 "../${image_name}-proxy-addon.7z" .
+          )
+          7z t "${image_name}.7z"
+          7z t "${image_name}-proxy-addon.7z"
+          release_artifacts="${image_name}.7z,${image_name}-proxy-addon.7z"
+          mapfile -t install_images < <(find "$target_dir" -maxdepth 1 -type f -name "*-${BUILD_TARGET}-*" \
+            \( -name '*initramfs*' -o -name '*recovery*' -o -name '*preloader*' -o -name '*bl31*' -o -name '*fip*' -o -name '*gpt*' \) | sort)
           if [ "${#install_images[@]}" -gt 0 ]; then
             cp "${install_images[@]}" install-artifact/
             cat > install-artifact/README-install.zh-CN.txt <<'EOF'
@@ -241,6 +177,7 @@ jobs:
               find . -maxdepth 1 -type f ! -name sha256sums -printf '%P\0' | sort -z | xargs -0 sha256sum > sha256sums
               7z a -t7z -m0=lzma2 -mx=9 -md=256m -mfb=273 -ms=on -mmt=on -myx=9 "../${image_name}-install.7z" .
             )
+            7z t "${image_name}-install.7z"
             release_artifacts="${release_artifacts},${image_name}-install.7z"
           fi
           echo "release_artifacts=${release_artifacts}" >> "$GITHUB_ENV"

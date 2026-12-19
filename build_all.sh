@@ -6,15 +6,18 @@ export GOPROXY="${GOPROXY:-https://goproxy.cn,direct}"
 
 REPO_URL="${REPO_URL:-https://github.com/immortalwrt/immortalwrt.git}"
 REPO_BRANCH="${REPO_BRANCH:-openwrt-25.12}"
-REPO_COMMIT="${REPO_COMMIT:-1cfeb3edade40fe2dfec59c21381de1d8e361100}"
+REPO_COMMIT="${REPO_COMMIT:-4fc16f2985a358bd43bb522e43f05395fcbd6ed5}"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 OPENWRT_DIR="${OPENWRT_DIR:-$SCRIPT_DIR/openwrt}"
 ARTIFACT_DIR="${ARTIFACT_DIR:-$SCRIPT_DIR/artifacts}"
-PROFILES_CONF="${PROFILES_CONF:-$SCRIPT_DIR/profiles.conf}"
-PROFILE_GROUPS_CONF="${PROFILE_GROUPS_CONF:-$SCRIPT_DIR/profile_groups.conf}"
 JOBS="${JOBS:-2}"
 DOWNLOAD_JOBS="${DOWNLOAD_JOBS:-8}"
-BUILD_TARGET="${BUILD_TARGET:-${BUILD_PROFILE:-all}}"
+BUILD_TARGET="${BUILD_TARGET:-${BUILD_PROFILE:-}}"
+
+if ! [[ "$BUILD_TARGET" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || [ "$BUILD_TARGET" = all ]; then
+  echo '请用 BUILD_TARGET 指定一个已确认的设备 profile。' >&2
+  exit 2
+fi
 
 clone_openwrt() {
   if [ -d "$OPENWRT_DIR/.git" ]; then
@@ -26,56 +29,6 @@ clone_openwrt() {
   git -C "$OPENWRT_DIR" remote add origin "$REPO_URL"
   git -C "$OPENWRT_DIR" fetch --depth=1 origin "$REPO_COMMIT"
   git -C "$OPENWRT_DIR" checkout --detach FETCH_HEAD
-}
-
-read_profiles() {
-  awk -F'|' '
-    /^[[:space:]]*$/ || /^[[:space:]]*#/ { next }
-    NF < 2 { printf("profiles.conf 行格式无效：%s\n", $0) > "/dev/stderr"; exit 1 }
-    {
-      gsub(/^[ \t]+|[ \t]+$/, "", $1)
-      gsub(/^[ \t]+|[ \t]+$/, "", $2)
-      if ($1 == "" || $2 == "") { printf("profiles.conf 行格式无效：%s\n", $0) > "/dev/stderr"; exit 1 }
-      print $1 "|" $2
-    }
-  ' "$PROFILES_CONF"
-}
-
-read_groups() {
-  awk -F'|' '
-    /^[[:space:]]*$/ || /^[[:space:]]*#/ { next }
-    NF < 3 { printf("profile_groups.conf 行格式无效：%s\n", $0) > "/dev/stderr"; exit 1 }
-    {
-      gsub(/^[ \t]+|[ \t]+$/, "", $1)
-      gsub(/^[ \t]+|[ \t]+$/, "", $2)
-      gsub(/^[ \t]+|[ \t]+$/, "", $3)
-      if ($1 == "" || $2 == "" || $3 == "") { printf("profile_groups.conf 行格式无效：%s\n", $0) > "/dev/stderr"; exit 1 }
-      print $1 "|" $2 "|" $3
-    }
-  ' "$PROFILE_GROUPS_CONF"
-}
-
-resolve_targets() {
-  if [ "$BUILD_TARGET" = "all" ]; then
-    read_groups
-    return
-  fi
-
-  local group_line
-  group_line="$(read_groups | awk -F'|' -v p="$BUILD_TARGET" '$1 == p { print; found=1 } END { if (!found) exit 1 }' || true)"
-  if [ -n "$group_line" ]; then
-    printf '%s\n' "$group_line"
-    return
-  fi
-
-  local artifact_subdir
-  artifact_subdir="$(read_profiles | awk -F'|' -v p="$BUILD_TARGET" '$1 == p { print $2; found=1 } END { if (!found) exit 1 }' || true)"
-  if [ -z "$artifact_subdir" ]; then
-    echo "未知的编译目标：$BUILD_TARGET" >&2
-    echo "请使用 profile_groups.conf 里的分组名、profiles.conf 里的 profile，或 all。" >&2
-    exit 1
-  fi
-  printf '%s|%s|%s\n' "$BUILD_TARGET" "$artifact_subdir" "$BUILD_TARGET"
 }
 
 echo "========================================="
@@ -96,10 +49,13 @@ cd "$OPENWRT_DIR"
 bash "$SCRIPT_DIR/01_prepare.sh"
 bash "$SCRIPT_DIR/scripts/validate_fur602.sh" .
 
-rm -rf "$ARTIFACT_DIR"
+branch_artifacts="$ARTIFACT_DIR/$BUILD_TARGET"
 mkdir -p "$ARTIFACT_DIR"
+mkdir "$branch_artifacts"
 
-while IFS='|' read -r target artifact_subdir profiles; do
+target="$BUILD_TARGET"
+profiles="$BUILD_TARGET"
+(
   echo ""
   echo "========== $target =========="
   echo "开始时间: $(date)"
@@ -112,20 +68,31 @@ while IFS='|' read -r target artifact_subdir profiles; do
   bash "$SCRIPT_DIR/03_validate_packages.sh"
 
   make download -j"$DOWNLOAD_JOBS"
-  make -j"$JOBS"
+  image_dir="$(mktemp -d "$OPENWRT_DIR/.images-$target.XXXXXX")"
+  trap 'rm -rf -- "$image_dir"' EXIT
+  make -j"$JOBS" BIN_DIR="$image_dir"
 
-  profile_artifact_dir="$ARTIFACT_DIR/$target"
-  profile_install_dir="$ARTIFACT_DIR/$target-install"
-  mkdir -p "$profile_artifact_dir" "$profile_install_dir"
-  find "bin/targets/$artifact_subdir" -maxdepth 1 -type f \
-    \( -name '*factory*' -o -name '*sysupgrade*' -o -name '*.manifest' \) \
+  profile_artifact_dir="$branch_artifacts"
+  profile_install_dir="$branch_artifacts/install"
+  mkdir "$profile_install_dir"
+  find "$image_dir" -maxdepth 1 -type f \
+    \( -name "*-${target}-*factory*" -o -name "*-${target}-*sysupgrade*" -o -name "*-${target}.manifest" \) \
     -exec cp -f {} "$profile_artifact_dir/" \;
   (
     cd "$profile_artifact_dir"
     find . -maxdepth 1 -type f ! -name sha256sums -printf '%P\0' | sort -z | xargs -0 sha256sum > sha256sums
   )
 
-  find "bin/targets/$artifact_subdir" -maxdepth 1 -type f \
+  shopt -s nullglob
+  sysupgrade=("$profile_artifact_dir"/*-sysupgrade.*)
+  manifests=("$profile_artifact_dir"/*.manifest)
+  if [ "${#sysupgrade[@]}" -eq 0 ] || [ "${#manifests[@]}" -ne 1 ]; then
+    echo "没有找到 $target 的 sysupgrade 或唯一的 manifest" >&2
+    exit 1
+  fi
+  bash "$SCRIPT_DIR/scripts/package_proxy_addons.sh" . "${manifests[0]}" "$branch_artifacts/proxy-addon"
+
+  find "$image_dir" -maxdepth 1 -type f -name "*-${target}-*" \
     \( -name '*initramfs*' -o -name '*recovery*' -o -name '*preloader*' -o -name '*bl31*' -o -name '*fip*' -o -name '*gpt*' \) \
     -exec cp -f {} "$profile_install_dir/" \;
   if find "$profile_install_dir" -maxdepth 1 -type f | grep -q .; then
@@ -142,18 +109,12 @@ EOF
     rmdir "$profile_install_dir"
   fi
 
-  count="$(find "$profile_artifact_dir" -type f | wc -l)"
-  if [ "$count" -eq 0 ]; then
-    echo "没有为 $target 收集到产物" >&2
-    exit 1
-  fi
-
-  echo "完成 $target：$count 个文件"
-done < <(resolve_targets)
+  echo "完成 $target：$branch_artifacts"
+)
 
 echo ""
 echo "========================================="
 echo "  全部完成：$(date)"
 echo "========================================="
-find "$ARTIFACT_DIR" -mindepth 1 -maxdepth 2 -type f | sort
-du -sh "$ARTIFACT_DIR"
+find "$branch_artifacts" -type f | sort
+du -sh "$branch_artifacts"

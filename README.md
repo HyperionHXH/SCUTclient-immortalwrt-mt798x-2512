@@ -12,12 +12,12 @@
 ## 文件说明
 
 - `profiles.conf`：要编译的设备 profile 列表。
-- `profile_groups.conf`：按平台/档位合并的编译组，GitHub Actions 默认按这个分组编译。
 - `package.conf`：额外插件和 LuCI 应用列表。
 - `01_prepare.sh`：刷新 feeds，并加入 23.05 自用固件也用到的第三方包。
-- `04_make_profile_config.sh`：为单个或多个 `mediatek/filogic` profile 生成 `.config`。
+- `04_make_profile_config.sh`：为单个或多个 `mediatek/filogic` profile 生成 `.config`，版本/包仓库固定为 `25.12.2`，SquashFS 块大小固定为 256 KiB。
 - `06_validate_target_config.sh`：检查 `make defconfig` 后指定 profile 是否仍然被选中，单 profile 和 multi-profile 使用不同的 Kconfig 符号。
-- `scripts/validate_fur602.sh`：检查 FUR602 的分区、DSA 端口、无线校准数据、镜像格式和固定上游提交。
+- `scripts/validate_fur602.sh`：检查 FUR602 的分区、DSA 端口、无线校准数据、镜像格式、SquashFS XZ 压缩和固定上游提交。
+- `patches/2512/build-system/squashfs-xz-filogic.patch`：由 `patches/2512/0000-squashfs-xz-filogic.sh` 在准备阶段应用，强制 `mediatek/filogic` 的 SquashFS 使用 XZ 压缩。
 - `.github/workflows/mt798x.yml`：只允许手动触发的 GitHub Actions 编译和 Release 流程。
 
 ## GitHub Actions 编译
@@ -26,13 +26,7 @@
 
 [MT798x 25.12 手动编译](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/workflows/mt798x.yml)
 
-点 **Run workflow** 后可以选择：
-
-- 默认 `build_target=mt7981-ax3000`：编译 MT7981 / AX3000 这一组设备，共用同一套工具链。
-- `build_target=<group>`：编译 `profile_groups.conf` 里的某个分组，例如 `mt7986-ax6000`。
-- `build_target=<profile>`：只编译某个已列出的单独 profile，例如 `cmcc_rax3000m`。
-- `build_target=custom` 并填写 `custom_profile=<profile>`：编译一个没写进 `profiles.conf`、但官方源码里存在的 profile。
-- `build_target=all`：编译 `profile_groups.conf` 里的所有分组；当前只展开 3 个分组 job，不再把 30 个设备拆成 30 个 job。
+点 **Run workflow**，在 `build_target` 中填写实机已确认的单一设备 profile。确认板型、存储介质和分区布局再填；同名设备的 stock、UBI、ubootmod、NAND、eMMC 镜像不一定互通。工作流不接受分组或 `all`。
 
 Actions 只有 `workflow_dispatch`，不会因为 push 自动开始编译。
 
@@ -61,19 +55,7 @@ FUR602/FUR603 的产物仍然是 `.bin`，与 RAX3000M 的 `.itb` 启动链格�
 ```bash
 cd /home/miunah/my_project/mt798x_build_2512
 
-bash build_all.sh
-```
-
-只编译一个分组：
-
-```bash
-BUILD_TARGET=mt7981-ax3000 bash build_all.sh
-```
-
-只编译一个 profile：
-
-```bash
-BUILD_TARGET=cmcc_rax3000m bash build_all.sh
+BUILD_TARGET='填写已确认的 profile' bash build_all.sh
 ```
 
 本地默认编译线程是 `JOBS=2`。第一次 WSL 测试用 `JOBS=8` 时，host LLVM/Clang 编译阶段触发内核 OOM，`cc1plus` 被杀掉；除非 host LLVM 已经缓存好，或者 WSL 内存已经调大，否则不要盲目提高 `JOBS`。
@@ -120,7 +102,9 @@ localhostForwarding=true
 
 - WireGuard 的 LuCI 支持是 `luci-proto-wireguard`。
 - Socat 直接选择 `socat`。
-- Passwall 26.7.1 没有单独的 `luci-app-passwall_INCLUDE_tuic_client`，TUIC 通过 Sing-Box 支持处理。
+- PassWall 内置 Xray、Sing-box 与规则数据；OpenClash、Nikki、Mihomo 和额外协议核心放在同次构建的 `*-proxy-addon.7z`，不计入刷机镜像，建议在新 extroot 验收后离线安装。不要混用其他构建的附加包或内核模块。
+- PassWall 优先使用供应商提供的 URI/base64 订阅；OpenClash 和 Nikki 优先使用 Mihomo/Clash Meta YAML。旧订阅可从备份取回，但不应盲目还原旧代理的透明代理、DNS 或防火墙选项。只有实际订阅导入成功并从测试客户端访问通过，才算兼容。
+- 先验证关闭代理时的 DNS、校园网和 LAN 管理；用独立测试客户端逐一启用透明代理，其他代理维持关闭。OpenClash 与 Nikki 共用 Mihomo，比较两者时保持同一节点和规则。
 
 23.05 已验证源码状态：
 
@@ -132,8 +116,16 @@ localhostForwarding=true
 25.12 官方源码状态：
 
 - `openwrt-25.12` 使用官方 `mediatek/filogic` profile。
-- 上游源码固定为 `1cfeb3edade40fe2dfec59c21381de1d8e361100`，更新前必须重新 review FUR602 适配。
+- 上游源码固定为官方稳定版 v25.12.2 的 `4fc16f2985a358bd43bb522e43f05395fcbd6ed5`，更新前必须重新 review FUR602 适配。
+- 基础 feed 直接使用上游 `feeds.conf.default` 里固定的各仓库提交，不创建自定义 `feeds.conf`。
+- `CONFIG_VERSION_REPO` 指向与基线一致的官方 `https://downloads.immortalwrt.org/releases/25.12.2`。固件里还包含自行拉取/修改的第三方包（Passwall 核心、`luci-app-scutclient`、`scut-unicom`、`luci-theme-argon` 等），它们的版本和 ABI 与官方仓库不完全一致，不要把官方 feed 或其他固件的包直接混装进来。
 - 无线相关包由每个上游 profile 自己选择，通常是 `kmod-mt7915e`、SoC firmware 包和 `*-wo-firmware`。
 - 本仓库不会删除或替换 `/sbin/wifi`，也不会启用旧的 `wifi-profile` 绕路方案。
+
+## SquashFS 压缩
+
+- 25.12 上游的 `include/image.mk` 通过顶层 `CONFIG_SQUASHFS_XZ` 决定是否使用 XZ，但它是内核符号，不会出现在顶层 `.config`，`CONFIG_TARGET_SQUASHFS_XZ` 也不是有效符号；不修补就会静默退回 gzip，而 filogic 内核只启用了 `CONFIG_SQUASHFS_XZ=y`、没有 gzip 解压支持。因此补丁只对 `mediatek/filogic` 强制 `SQUASHFSCOMP := xz $(LZMA_XZ_OPTIONS)`，其他 target 的逻辑保持不变。
+- 使用上游 `mksquashfs4` 的 XZ 参数 `-Xpreset 9 -Xe`（见 `LZMA_XZ_OPTIONS`）；host 工具以 `XZ_SUPPORT=1 XZ_EXTENDED_OPTIONS=1` 构建，缺少 XZ 支持时会直接报错，不会退回 gzip。
+- SquashFS 块大小固定为 256 KiB：比 64/128 KiB 压缩率更好，同时解压字典和内存开销远低于 1 MiB 块，适合 256 MiB 内存级别的 MT7981 设备。`scripts/validate_fur602.sh` 会检查补丁、内核 XZ 配置和 host mksquashfs 能力。
 
 全量发布前，至少要先拿一个 profile 在真实设备上验证启动、以太网、Wi-Fi、LuCI 和 sysupgrade。
