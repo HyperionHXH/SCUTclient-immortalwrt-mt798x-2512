@@ -34,6 +34,12 @@ Actions 只有 `workflow_dispatch`，不会因为 push 自动开始编译。
 
 `Settings > Actions > General > Workflow permissions > Read and write permissions`
 
+## RAX3000M 旧引导 SPI-NAND
+
+旧版 23.05 使用 NMBM 和分离的 UBI `kernel`、`rootfs`，旧 U-Boot 的 Web 救援可能由 Mesh 键进入。仅在确认是该布局（`ubi` 起始 `0x580000`、大小 `0x7200000`）后，选 `cmcc_rax3000m-nand-legacy`。它生成 tar `sysupgrade.bin` 和 UBI `factory.bin`，与官方 `cmcc_rax3000m` 的 FIT `.itb` 不互通，不需要写 BL2、FIP 或校准分区。
+
+保留原 U-Boot 及旧版同布局的 Web 救援 `factory.bin`，先实测网页救援、独立外网和内置/USB 备份，再检查新镜像 SHA-256、`sysupgrade -T`。跨版本不直接保留旧 extroot；救援时不要更改分区布局。
+
 ## FUR602 刷机
 
 FUR602/FUR603 的产物仍然是 `.bin`，与 RAX3000M 的 `.itb` 启动链格式不同。普通 Release 包只保留：
