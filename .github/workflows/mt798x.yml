@@ -13,6 +13,11 @@ on:
         description: 单一设备 profile（实验产物，不等于已实机验收）
         required: true
         type: string
+  workflow_call:
+    inputs:
+      build_target:
+        required: true
+        type: string
 
 permissions:
   contents: write
@@ -182,8 +187,17 @@ jobs:
           fi
           echo "release_artifacts=${release_artifacts}" >> "$GITHUB_ENV"
 
+      - name: 上传本设备发布产物
+        if: github.workflow_ref != format('{0}/.github/workflows/mt798x.yml@{1}', github.repository, github.ref)
+        uses: actions/upload-artifact@v4
+        with:
+          name: experimental-${{ inputs.build_target }}
+          compression-level: 0
+          if-no-files-found: error
+          path: immortalwrt-25.12-experimental-${{ inputs.build_target }}-*.7z
+
       - name: 创建 Release
-        if: github.event_name != 'pull_request'
+        if: github.workflow_ref == format('{0}/.github/workflows/mt798x.yml@{1}', github.repository, github.ref)
         uses: ncipollo/release-action@v1.21.0
         with:
           name: ${{ env.release_tag }}

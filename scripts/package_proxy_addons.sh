@@ -13,12 +13,19 @@ apk="$build/staging_dir/host/bin/apk"
 repo="$build/staging_dir/packages/mediatek"
 arch="$(sed -n 's/^CONFIG_TARGET_ARCH_PACKAGES="\([^"]*\)"$/\1/p' "$build/.config")"
 [ -n "$arch" ]
-grep -Eq '^[^[:space:]]+ - [^[:space:]]+$' "$manifest"
+package_conf="$(dirname "$0")/../package.conf"
+# 防止镜像打包漏掉 defconfig 选中的内置简中包。
+awk 'NR==FNR {installed[$1]=1; next}
+  {sub(/#.*/, ""); gsub(/^[[:space:]]+|[[:space:]]+$/, ""); sub(/=y$/, "")}
+  /^luci-i18n-.*-zh-cn$/ && !installed[$0] {
+    print "镜像缺少简中包：" $0 > "/dev/stderr"; missing=1
+  }
+  END {exit missing}' "$manifest" "$package_conf"
 mkdir "$output"
 
 # 从同次构建的仓库求解依赖；离线安装时不混用其他内核 ABI 的软件源。
 # 仅发布项目明确请求的可选包及其依赖，不打包其他 profile 或默认模块。
-mapfile -t requested < <(sed -nE 's/^[[:space:]]*([A-Za-z0-9_.+@-]+)=m[[:space:]]*(#.*)?$/\1/p' "$(dirname "$0")/../package.conf")
+mapfile -t requested < <(sed -nE 's/^[[:space:]]*([A-Za-z0-9_.+@-]+)=m[[:space:]]*(#.*)?$/\1/p' "$package_conf")
 [ "${#requested[@]}" -gt 0 ]
 "$apk" fetch --recursive --link --no-network --arch "$arch" --keys-dir "$build" \
   --repositories-file /dev/null --repository "file://$repo/packages.adb" \

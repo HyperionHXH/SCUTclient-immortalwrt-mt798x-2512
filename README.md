@@ -40,7 +40,9 @@ OpenClash 和 Nikki 共用 Mihomo，PassWall 内置 sing-box。独立的 `xray-c
 
 源码实验流程在 **Run workflow** 中填写单一 `build_target`（不接受 `all`），例如 `honor_fur-602`、`xiaomi_mi-router-ax3000t`、`xiaomi_mi-router-ax3000t-ubootmod`。可为不同机型分别启动构建，但每轮只出一个 profile。历史 [FUR602 单机型](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/runs/30329308693)和[多 profile](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/runs/34795372223)曾成功出包，不代表当前工具链对所有 profile 均已重新出包或实机启动。Stock、UBI、ubootmod、NAND、eMMC 镜像不一定互通；`profiles.conf` 是候选清单，当前源码产物标记为实验预发行版本。
 
-Actions 只有 `workflow_dispatch`，不会因为 push 自动开始编译。
+**完整预发布**：在 Actions 手动运行「MT798x 25.12 完整预发布」。它为每个候选 profile 分别构建，RAX3000M 官方 NAND 走 ImageBuilder；不发布已知无法启动的 RAX3000M 旧引导镜像。只有所有构建成功才生成一条预发行 Release，源码镜像仍标为实验，不能视为实机验收。单设备入口仍不接受 `all`，push 不会开跑。
+
+镜像保留 LuCI 的英文界面并内置常用简中词条。语言可在「系统 → 系统 → 语言与界面」选择。没有独立词条的插件仍使用自身提供的文本；源码版的 Nikki 简中包随代理附加包交付。
 
 如果 Release 创建失败，检查仓库设置：
 

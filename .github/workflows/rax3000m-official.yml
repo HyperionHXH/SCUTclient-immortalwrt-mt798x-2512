@@ -2,6 +2,7 @@ name: RAX3000M 25.12 官方 NAND 兼容构建
 
 on:
   workflow_dispatch:
+  workflow_call:
 
 permissions:
   contents: read
@@ -20,7 +21,7 @@ jobs:
       - name: 安装镜像验证工具
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends device-tree-compiler squashfs-tools u-boot-tools p7zip-full zstd
+          sudo apt-get install -y --no-install-recommends device-tree-compiler squashfs-tools u-boot-tools openssl p7zip-full zstd
       - name: 获取官方底包和签名插件输入
         env:
           GH_TOKEN: ${{ github.token }}
@@ -32,10 +33,16 @@ jobs:
           done
           gh release download rax3000m-25.12.2-apk-inputs \
             --repo "$GITHUB_REPOSITORY" --pattern "$APK_BUNDLE" --dir inputs
+          curl --fail --location --retry 3 --connect-timeout 10 --max-time 480 \
+            --output inputs/passwall-zh-cn.apk \
+            'https://github.com/Openwrt-Passwall/openwrt-passwall/releases/download/26.12.13-1/25.12%2B_luci-i18n-passwall-zh-cn-26.12.13.apk'
+          curl --fail --location --retry 3 --connect-timeout 10 --max-time 480 \
+            --output inputs/nikki.tar.gz \
+            'https://github.com/nikkinikki-org/OpenWrt-nikki/releases/download/v1.27.0/nikki_aarch64_cortex-a53-openwrt-25.12.tar.gz'
       - name: 只为 RAX3000M 官方 NAND 布局打包并校验
         run: |
           bash scripts/build_rax3000m_official.sh "inputs/$BUILDER" "inputs/$APK_BUNDLE" \
-            "inputs/$STOCK" artifact
+            "inputs/$STOCK" inputs/passwall-zh-cn.apk inputs/nikki.tar.gz artifact
       - name: 保留待实机验收的镜像
         uses: actions/upload-artifact@v4
         with:

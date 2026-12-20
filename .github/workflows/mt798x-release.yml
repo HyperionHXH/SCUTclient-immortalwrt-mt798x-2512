@@ -1,0 +1,61 @@
+name: MT798x 25.12 完整预发布
+run-name: 'MT798x 25.12.2 完整预发布 #${{ github.run_number }}'
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  profiles:
+    runs-on: ubuntu-22.04
+    outputs:
+      experimental: ${{ steps.list.outputs.experimental }}
+    steps:
+      - uses: actions/checkout@v5
+      - id: list
+        run: |
+          set -euo pipefail
+          experimental=$(awk -F'|' '!/^#/ && NF>1 && $1!="cmcc_rax3000m" && $1!="cmcc_rax3000m-nand-legacy" {print $1}' profiles.conf |
+            jq -Rsc 'split("\n") | map(select(length>0))')
+          jq -e 'length > 0 and length == (unique | length) and all(.[]; test("^[a-z0-9][a-z0-9_-]*$") and . != "all")' <<< "$experimental"
+          echo "experimental=$experimental" >> "$GITHUB_OUTPUT"
+
+  official-nand:
+    uses: ./.github/workflows/rax3000m-official.yml
+
+  experimental:
+    needs: profiles
+    permissions:
+      contents: write
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        profile: ${{ fromJSON(needs.profiles.outputs.experimental) }}
+    uses: ./.github/workflows/mt798x.yml
+    with:
+      build_target: ${{ matrix.profile }}
+
+  publish:
+    needs: [official-nand, experimental]
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release
+      - name: 生成预发行版本
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: mt798x-25.12.2-preview-${{ github.run_number }}.${{ github.run_attempt }}
+        run: |
+          set -euo pipefail
+          mapfile -d '' -t assets < <(find release -type f -name '*.7z' -print0 | sort -z)
+          test "${#assets[@]}" -gt 0
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --prerelease --latest=false --title "$TAG" \
+            --notes 'RAX3000M 官方 SPI-NAND 使用官方内核打包。其他镜像为按机型分别构建的实验产物，尚未逐台实机验收。旧引导 RAX3000M NAND 不在发布范围。不要混刷不同设备和分区布局。' \
+            "${assets[@]}"
