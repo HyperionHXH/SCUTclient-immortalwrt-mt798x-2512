@@ -24,6 +24,8 @@
 
 ## GitHub Actions 编译
 
+刷机前先读[《RAX3000M SPI-NAND：迁移官方 U-Boot 并安装 25.12.2》](docs/rax3000m-25.12-nand.md)。教程有官方文件与签名、旧 Web 救援、TFTP、配置迁移和回滚步骤；已在官方布局的设备不需要重新刷引导。
+
 | 设备及布局 | 用哪个工作流 | 验证状态 |
 | --- | --- | --- |
 | RAX3000M，SPI-NAND，已迁移到官方 BL2/FIP 和 UBI `fit` 卷 | [RAX3000M 官方 NAND 兼容构建](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/workflows/rax3000m-official.yml) | 官方原版、TFTP 救援及下列本地集成镜像已验证；每次构建仍须核对产物 |
@@ -34,9 +36,9 @@
 
 OpenClash 和 Nikki 共用 Mihomo，PassWall 内置 sing-box。独立的 `xray-core`、`hysteria` 及 `v2ray-geoip`、`v2ray-geosite` 随签名插件仓库提供，在 USB 扩容生效后按节点和分流规则的需要安装，不占 NAND。镜像上限为 64 MiB，为救援卷和可写层留出空间。
 
-**实机验证仅覆盖以下产物**：在一台已迁移到官方启动链的 RAX3000M SPI-NAND 上，用 TFTP 救援启动后检查并写入本地集成 `.itb`。从 NAND 回读的 FIT SHA-256 为 `215afcbffc9cd4fbc018bb46ed7c9c24155fd57db50b97e244d4cef96fc5c507`，已验收开机、LAN、两频 Wi-Fi、LuCI 登录页、SCUT Client 和重启后 USB extroot。该结论不自动覆盖其他机型、旧引导或未与此摘要比对的云端产物。
+**实机验证仅覆盖以下产物**：在一台已迁移到官方启动链的 RAX3000M SPI-NAND 上，用 TFTP 救援启动后检查并写入本地集成 `.itb`。从 NAND 回读的 FIT SHA-256 为 `215afcbffc9cd4fbc018bb46ed7c9c24155fd57db50b97e244d4cef96fc5c507`，与 [Actions 50576380444](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/runs/50576380444) 的镜像一致。已验收开机、LAN、两频 Wi-Fi、LuCI 登录页、SCUT Client 和重启后 USB extroot。[Actions 50581459089](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/runs/50581459089) 已内置 OpenClash 共享核心链接，FIT（SHA‑256 `64cd97eca1bb5660974cb5e1b5c4454f097a517b0cdb1d7f2687ca4b766e2ecf`）和清单与本地同版本逐字节一致，但该文件未单独刷过实机。
 
-源码实验流程在 **Run workflow** 中填写单一 `build_target`。同名设备的 stock、UBI、ubootmod、NAND、eMMC 镜像不一定互通。`profiles.conf` 不代表实机验收列表；产物标记为实验预发行版本。
+源码实验流程在 **Run workflow** 中填写单一 `build_target`（不接受 `all`），例如 `honor_fur-602`、`xiaomi_mi-router-ax3000t`、`xiaomi_mi-router-ax3000t-ubootmod`。可为不同机型分别启动构建，但每轮只出一个 profile。历史 [FUR602 单机型](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/runs/30329308693)和[多 profile](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/runs/34795372223)曾成功出包，不代表当前工具链对所有 profile 均已重新出包或实机启动。Stock、UBI、ubootmod、NAND、eMMC 镜像不一定互通；`profiles.conf` 是候选清单，当前源码产物标记为实验预发行版本。
 
 Actions 只有 `workflow_dispatch`，不会因为 push 自动开始编译。
 
