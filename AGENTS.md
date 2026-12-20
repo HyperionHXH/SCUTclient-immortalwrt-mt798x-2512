@@ -24,7 +24,7 @@
 
 ## 编译策略
 
-当前策略是：GitHub Actions 手动编译为主，本地 WSL 只作为排错和复现参考。两条路径均显式指定已确认分区布局的单一设备 profile，不接受分组或 `all`。
+RAX3000M 官方 SPI-NAND 布局使用 `scripts/build_rax3000m_official.sh` 和 `rax3000m-official.yml`，保留官方内核、设备树和内核 ABI。源码构建只用于实验，接受单一设备 profile，不接受分组或 `all`。
 
 workflow 必须保持手动触发，不允许添加自动 `push` 触发。
 
@@ -35,7 +35,7 @@ workflow 必须保持手动触发，不允许添加自动 `push` 触发。
 - `cmcc_rax3000m` 的直接 `make -j1 V=s` 已完成。
 - `BUILD_PROFILE=cmcc_rax3000m JOBS=2 DOWNLOAD_JOBS=8 bash build_all.sh` 已完成并收集产物。
 - 产物路径是 `/home/miunah/my_project/mt798x_build_2512/artifacts/cmcc_rax3000m`。
-- 真实设备刷机仍未验证。
+- 上述源码产物不视为实机验收。官方 RAX3000M SPI-NAND 原版 25.12.2 和 TFTP 救援后来已在实机验收；新的集成镜像单独验收。
 
 已知 25.12 包修复：
 

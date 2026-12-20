@@ -1,0 +1,45 @@
+name: RAX3000M 25.12 官方 NAND 兼容构建
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 35
+    env:
+      UPSTREAM: https://downloads.immortalwrt.org/releases/25.12.2/targets/mediatek/filogic
+      BUILDER: immortalwrt-imagebuilder-25.12.2-mediatek-filogic.Linux-x86_64.tar.zst
+      STOCK: immortalwrt-25.12.2-mediatek-filogic-cmcc_rax3000m-squashfs-sysupgrade.itb
+      APK_BUNDLE: rax3000m-25.12.2-apk-repositories.tar.zst
+    steps:
+      - uses: actions/checkout@v5
+      - name: 安装镜像验证工具
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends device-tree-compiler squashfs-tools u-boot-tools p7zip-full zstd
+      - name: 获取官方底包和签名插件输入
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir inputs
+          for file in "$BUILDER" "$STOCK"; do
+            curl --fail --location --retry 3 --connect-timeout 10 --max-time 480 \
+              --output "inputs/$file" "$UPSTREAM/$file"
+          done
+          gh release download rax3000m-25.12.2-apk-inputs \
+            --repo "$GITHUB_REPOSITORY" --pattern "$APK_BUNDLE" --dir inputs
+      - name: 只为 RAX3000M 官方 NAND 布局打包并校验
+        run: |
+          bash scripts/build_rax3000m_official.sh "inputs/$BUILDER" "inputs/$APK_BUNDLE" \
+            "inputs/$STOCK" artifact
+      - name: 保留待实机验收的镜像
+        uses: actions/upload-artifact@v4
+        with:
+          name: rax3000m-25.12.2-official-nand-unverified
+          compression-level: 0
+          if-no-files-found: error
+          path: artifact/*.7z

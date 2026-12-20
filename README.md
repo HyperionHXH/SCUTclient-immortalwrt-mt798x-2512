@@ -5,7 +5,7 @@
 - 源码仓库：`immortalwrt/immortalwrt`
 - 源码分支：`openwrt-25.12`
 - 编译目标：`mediatek/filogic`
-- 当前策略：以 GitHub Actions 手动编译为主，本地 WSL 只作为排错和复现参考
+- 当前策略：官方布局优先使用官方 ImageBuilder；源码编译保留为手动实验流程。
 
 已经验证可用的 23.05 仓库使用 `padavanonly/immortalwrt-mt798x-6.6` 和 MTK 私有 Wi-Fi 栈（`kmod-mt_wifi`、`mtwifi-cfg`、`luci-app-mtwifi-cfg`）。这个源码仓库目前没有 25.12 分支，所以 25.12 这里改用官方 ImmortalWrt 稳定分支自带的 `mediatek/filogic` 设备 profile。
 
@@ -18,15 +18,23 @@
 - `06_validate_target_config.sh`：检查 `make defconfig` 后指定 profile 是否仍然被选中，单 profile 和 multi-profile 使用不同的 Kconfig 符号。
 - `scripts/validate_fur602.sh`：检查 FUR602 的分区、DSA 端口、无线校准数据、镜像格式、SquashFS XZ 压缩和固定上游提交。
 - `patches/2512/build-system/squashfs-xz-filogic.patch`：由 `patches/2512/0000-squashfs-xz-filogic.sh` 在准备阶段应用，强制 `mediatek/filogic` 的 SquashFS 使用 XZ 压缩。
-- `.github/workflows/mt798x.yml`：只允许手动触发的 GitHub Actions 编译和 Release 流程。
+- `scripts/build_rax3000m_official.sh`：复用官方 25.12.2 内核，验证 RAX3000M NAND 集成镜像。
+- `.github/workflows/rax3000m-official.yml`：手动重打包官方 NAND 布局，不自动发布 Release。
+- `.github/workflows/mt798x.yml`：手动源码实验构建和预发行流程。
 
 ## GitHub Actions 编译
 
-入口：
+| 设备及布局 | 用哪个工作流 | 验证状态 |
+| --- | --- | --- |
+| RAX3000M，SPI-NAND，已迁移到官方 BL2/FIP 和 UBI `fit` 卷 | [RAX3000M 官方 NAND 兼容构建](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/workflows/rax3000m-official.yml) | 官方原版 25.12.2 和 TFTP 救援已通过实机验证；集成镜像单独验收 |
+| RAX3000M，旧 U-Boot、分开的 UBI `kernel`/`rootfs` 卷 | `cmcc_rax3000m-nand-legacy`，仅源码实验 | 该定制镜像未通过实机启动验收，不建议刷入；不能用官方 `.itb` 直接升级 |
+| FUR602、RAX3000M eMMC 及其他 profile | [MT798x 25.12 源码实验构建](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/workflows/mt798x.yml) | 未验证本仓库产物能在这些设备及布局上启动 |
 
-[MT798x 25.12 手动编译](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/workflows/mt798x.yml)
+官方 NAND 工作流只打包 `cmcc_rax3000m`：保留官方内核和设备树，检查对应内核 ABI、FIT 载荷、关键插件清单、XZ 根文件系统和首启服务。只输出 `.itb`、清单和校验值，不输出引导写入文件，不含用户配置。SCUT Client、自动重启、USB 支持及代理客户端在镜像内，代理不默认启动。构建输入是固定 SHA‑256 的官方文件和[签名插件包仓库](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/releases/tag/rax3000m-25.12.2-apk-inputs)。集成镜像在 Actions 的 Artifacts 下载，不作为已验收 Release 自动发布。
 
-点 **Run workflow**，在 `build_target` 中填写实机已确认的单一设备 profile。确认板型、存储介质和分区布局再填；同名设备的 stock、UBI、ubootmod、NAND、eMMC 镜像不一定互通。工作流不接受分组或 `all`。
+OpenClash 和 Nikki 共用 Mihomo，PassWall 内置 sing-box。独立的 `xray-core`、`hysteria` 及 `v2ray-geoip`、`v2ray-geosite` 随签名插件仓库提供，在 USB 扩容生效后按节点和分流规则的需要安装，不占 NAND。镜像上限为 64 MiB，为救援卷和可写层留出空间。
+
+源码实验流程在 **Run workflow** 中填写单一 `build_target`。同名设备的 stock、UBI、ubootmod、NAND、eMMC 镜像不一定互通。`profiles.conf` 不代表实机验收列表；产物标记为实验预发行版本。
 
 Actions 只有 `workflow_dispatch`，不会因为 push 自动开始编译。
 
@@ -36,13 +44,13 @@ Actions 只有 `workflow_dispatch`，不会因为 push 自动开始编译。
 
 ## RAX3000M 旧引导 SPI-NAND
 
-旧版 23.05 使用 NMBM 和分离的 UBI `kernel`、`rootfs`，旧 U-Boot 的 Web 救援可能由 Mesh 键进入。仅在确认是该布局（`ubi` 起始 `0x580000`、大小 `0x7200000`）后，选 `cmcc_rax3000m-nand-legacy`。它生成 tar `sysupgrade.bin` 和 UBI `factory.bin`，与官方 `cmcc_rax3000m` 的 FIT `.itb` 不互通，不需要写 BL2、FIP 或校准分区。
+旧版 23.05 使用 NMBM 和分离的 UBI `kernel`、`rootfs`，旧 U-Boot 的 Web 救援可能由 Mesh 键进入。历史实验 profile `cmcc_rax3000m-nand-legacy` 仅针对该布局（`ubi` 起始 `0x580000`、大小 `0x7200000`），生成 tar `sysupgrade.bin` 和 UBI `factory.bin`，与官方 FIT `.itb` 不互通。旧系统曾接受 `sysupgrade -T`，但实际升级后有线管理未恢复；只通过 `-T` 不能把镜像当作可用。
 
 保留原 U-Boot 及旧版同布局的 Web 救援 `factory.bin`，先实测网页救援、独立外网和内置/USB 备份，再检查新镜像 SHA-256、`sysupgrade -T`。跨版本不直接保留旧 extroot；救援时不要更改分区布局。
 
-## FUR602 刷机
+## FUR602 实验镜像
 
-FUR602/FUR603 的产物仍然是 `.bin`，与 RAX3000M 的 `.itb` 启动链格式不同。普通 Release 包只保留：
+以下是对应布局的镜像用途，不代表已完成实机验收。FUR602/FUR603 的产物仍然是 `.bin`，与 RAX3000M 的 `.itb` 启动链格式不同。实验预发行包包含：
 
 - `*honor_fur-602-squashfs-factory.bin`：已经安装 MT798x 多布局 U-Boot 时，从 U-Boot Web 新刷使用。
 - `*honor_fur-602-squashfs-sysupgrade.bin`：从现有 ImmortalWrt 的 LuCI 或 `sysupgrade` 命令升级使用。
@@ -90,7 +98,7 @@ localhostForwarding=true
 - `BUILD_PROFILE=cmcc_rax3000m JOBS=2 DOWNLOAD_JOBS=8 bash build_all.sh` 完成，并把固件收集到 `/home/miunah/my_project/mt798x_build_2512/artifacts/cmcc_rax3000m`。
 - 现在默认把固件分成两个包：普通包只放 `*sysupgrade*`、`*factory*`、`*.manifest` 和 `sha256sums`；`*-install.7z` 只放新刷/救援可能用到的 `preloader`、`bl31-uboot.fip`、`gpt` 和名称含 `recovery` 的镜像。
 
-真实设备刷机仍未验证。
+上述记录仅适用于当时的源码构建。RAX3000M SPI-NAND 后续已实机验证官方 25.12.2 原版及 TFTP 救援；源码定制产物和新集成产物不能沿用这个结论。
 
 当前构建流程应用的兼容修复：
 

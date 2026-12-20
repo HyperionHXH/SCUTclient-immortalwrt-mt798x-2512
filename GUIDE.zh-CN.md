@@ -9,7 +9,7 @@
 - `03_validate_packages.sh` 确认请求的 33 个包都已启用。
 - `cmcc_rax3000m` 的直接 `make -j1 V=s` 编译完成。
 - `BUILD_PROFILE=cmcc_rax3000m JOBS=2 DOWNLOAD_JOBS=8 bash build_all.sh` 编译完成，并把产物收集到 `/home/miunah/my_project/mt798x_build_2512/artifacts/cmcc_rax3000m`。
-- 真实设备刷机仍未验证。
+- 上述源码产物不视为实机验收。现有官方 NAND 布局和实验镜像的验证区别见 [README](README.md#github-actions-编译)。
 
 ## 源码
 
@@ -47,15 +47,13 @@ profile|artifact-dir|description
 
 现在以 GitHub Actions 手动编译为主，本地 WSL 只用于排错和复现。
 
-手动运行 workflow：`MT798x 25.12 手动编译`。
-
-填写 `build_target` 为当前实机的精确 profile。没有确认机型和布局前，不选择镜像。
+RAX3000M 官方 SPI-NAND 布局使用 `RAX3000M 25.12 官方 NAND 兼容构建`，无需选择 profile，产物在 Actions 的 Artifacts。其他源码构建使用 `MT798x 25.12 源码实验构建`，填写单一 `build_target`，产物为预发行版本。没有确认机型和布局前，不刷入镜像。
 
 确保仓库设置中启用了：
 
 `Settings > Actions > General > Workflow permissions > Read and write permissions`
 
-否则 workflow 可能能编译，但不能创建 Release。
+此权限只用于源码实验流程创建预发行版本；官方 NAND 工作流只需读取仓库并上传 Actions 产物。
 
 workflow 只有 `workflow_dispatch`，不能因为 push 自动运行。
 

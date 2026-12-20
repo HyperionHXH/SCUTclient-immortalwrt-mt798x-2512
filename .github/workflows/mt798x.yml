@@ -1,5 +1,5 @@
-name: MT798x 25.12 手动编译
-run-name: MT798x 25.12 - ${{ inputs.build_target }}
+name: MT798x 25.12 源码实验构建
+run-name: MT798x 25.12 实验 - ${{ inputs.build_target }}
 
 env:
   REPO_URL: https://github.com/immortalwrt/immortalwrt.git
@@ -10,7 +10,7 @@ on:
   workflow_dispatch:
     inputs:
       build_target:
-        description: 实机已确认的单一设备 profile（包含实际分区布局）
+        description: 单一设备 profile（实验产物，不等于已实机验收）
         required: true
         type: string
 
@@ -82,7 +82,7 @@ jobs:
         run: |
           set -e -o pipefail
           build_date="$(date +%Y%m%d)"
-          image_prefix="immortalwrt-25.12-${BUILD_TARGET}"
+          image_prefix="immortalwrt-25.12-experimental-${BUILD_TARGET}"
           echo "image_name=${image_prefix}-${build_date}" >> "$GITHUB_ENV"
           echo "release_tag=${image_prefix}-${build_date}" >> "$GITHUB_ENV"
 
@@ -188,7 +188,7 @@ jobs:
         with:
           name: ${{ env.release_tag }}
           allowUpdates: true
-          prerelease: false
+          prerelease: true
           tag: ${{ env.release_tag }}
           commit: ${{ github.sha }}
           makeLatest: false
