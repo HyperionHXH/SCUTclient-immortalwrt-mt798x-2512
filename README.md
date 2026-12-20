@@ -26,13 +26,15 @@
 
 | 设备及布局 | 用哪个工作流 | 验证状态 |
 | --- | --- | --- |
-| RAX3000M，SPI-NAND，已迁移到官方 BL2/FIP 和 UBI `fit` 卷 | [RAX3000M 官方 NAND 兼容构建](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/workflows/rax3000m-official.yml) | 官方原版 25.12.2 和 TFTP 救援已通过实机验证；集成镜像单独验收 |
+| RAX3000M，SPI-NAND，已迁移到官方 BL2/FIP 和 UBI `fit` 卷 | [RAX3000M 官方 NAND 兼容构建](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/workflows/rax3000m-official.yml) | 官方原版、TFTP 救援及下列本地集成镜像已验证；每次构建仍须核对产物 |
 | RAX3000M，旧 U-Boot、分开的 UBI `kernel`/`rootfs` 卷 | `cmcc_rax3000m-nand-legacy`，仅源码实验 | 该定制镜像未通过实机启动验收，不建议刷入；不能用官方 `.itb` 直接升级 |
 | FUR602、RAX3000M eMMC 及其他 profile | [MT798x 25.12 源码实验构建](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/workflows/mt798x.yml) | 未验证本仓库产物能在这些设备及布局上启动 |
 
 官方 NAND 工作流只打包 `cmcc_rax3000m`：保留官方内核和设备树，检查对应内核 ABI、FIT 载荷、关键插件清单、XZ 根文件系统和首启服务。只输出 `.itb`、清单和校验值，不输出引导写入文件，不含用户配置。SCUT Client、自动重启、USB 支持及代理客户端在镜像内，代理不默认启动。构建输入是固定 SHA‑256 的官方文件和[签名插件包仓库](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/releases/tag/rax3000m-25.12.2-apk-inputs)。集成镜像在 Actions 的 Artifacts 下载，不作为已验收 Release 自动发布。
 
 OpenClash 和 Nikki 共用 Mihomo，PassWall 内置 sing-box。独立的 `xray-core`、`hysteria` 及 `v2ray-geoip`、`v2ray-geosite` 随签名插件仓库提供，在 USB 扩容生效后按节点和分流规则的需要安装，不占 NAND。镜像上限为 64 MiB，为救援卷和可写层留出空间。
+
+**实机验证仅覆盖以下产物**：在一台已迁移到官方启动链的 RAX3000M SPI-NAND 上，用 TFTP 救援启动后检查并写入本地集成 `.itb`。从 NAND 回读的 FIT SHA-256 为 `215afcbffc9cd4fbc018bb46ed7c9c24155fd57db50b97e244d4cef96fc5c507`，已验收开机、LAN、两频 Wi-Fi、LuCI 登录页、SCUT Client 和重启后 USB extroot。该结论不自动覆盖其他机型、旧引导或未与此摘要比对的云端产物。
 
 源码实验流程在 **Run workflow** 中填写单一 `build_target`。同名设备的 stock、UBI、ubootmod、NAND、eMMC 镜像不一定互通。`profiles.conf` 不代表实机验收列表；产物标记为实验预发行版本。
 
@@ -98,7 +100,7 @@ localhostForwarding=true
 - `BUILD_PROFILE=cmcc_rax3000m JOBS=2 DOWNLOAD_JOBS=8 bash build_all.sh` 完成，并把固件收集到 `/home/miunah/my_project/mt798x_build_2512/artifacts/cmcc_rax3000m`。
 - 现在默认把固件分成两个包：普通包只放 `*sysupgrade*`、`*factory*`、`*.manifest` 和 `sha256sums`；`*-install.7z` 只放新刷/救援可能用到的 `preloader`、`bl31-uboot.fip`、`gpt` 和名称含 `recovery` 的镜像。
 
-上述记录仅适用于当时的源码构建。RAX3000M SPI-NAND 后续已实机验证官方 25.12.2 原版及 TFTP 救援；源码定制产物和新集成产物不能沿用这个结论。
+上述记录仅适用于当时的源码构建。RAX3000M SPI-NAND 新集成镜像的实机结果见上面的固定摘要；全源码定制产物不能沿用此结论。
 
 当前构建流程应用的兼容修复：
 
