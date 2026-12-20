@@ -57,8 +57,12 @@ packages=(
   kmod-usb-storage kmod-fs-ext4 e2fsprogs
 )
 disabled=(passwall passwall_server openclash nikki scutclient autoreboot microsocks haproxy)
+# The official feed can supply the same OpenClash version without the link.
+# Make the shared Mihomo entry point part of the image regardless of APK origin.
+mkdir -p "$work/files/etc/openclash/core"
+ln -s /usr/bin/mihomo "$work/files/etc/openclash/core/clash_meta"
 make image PROFILE="$profile" PACKAGES="${packages[*]}" DISABLED_SERVICES="${disabled[*]}" \
-  EXTRA_IMAGE_NAME=official-kernel-nand BIN_DIR="$work/images"
+  FILES="$work/files" EXTRA_IMAGE_NAME=official-kernel-nand BIN_DIR="$work/images"
 
 shopt -s nullglob
 images=("$work/images"/*-"$profile"-squashfs-sysupgrade.itb)
@@ -109,6 +113,7 @@ unsquashfs -s "$work/rootfs" > "$work/rootfs-info"
 grep -Fx 'Compression xz' "$work/rootfs-info"
 grep -Fx 'Block size 262144' "$work/rootfs-info"
 unsquashfs -ll "$work/rootfs" > "$work/rootfs-list"
+grep -E '^l.* /?squashfs-root/etc/openclash/core/clash_meta -> /usr/bin/mihomo$' "$work/rootfs-list"
 for service in "${disabled[@]}"; do
   if grep -Eq "/etc/rc\.d/S[0-9]+$service ->" "$work/rootfs-list"; then
     echo "首启不应自动运行 $service" >&2
