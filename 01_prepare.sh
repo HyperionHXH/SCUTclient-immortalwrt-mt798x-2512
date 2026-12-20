@@ -35,6 +35,13 @@ done
 
 ./scripts/feeds update -a
 
+# Rust 1.96.0 的 CI LLVM 下载返回 404。用随 Rust 源码发布的 LLVM；
+# Filogic 只需要 AArch64 目标和 X86 / AArch64 宿主后端。
+rust_llvm_patch="$SCRIPT_DIR/patches/2512/build-system/rust-bundled-llvm.patch"
+if ! git -C feeds/packages apply --reverse --check "$rust_llvm_patch" >/dev/null 2>&1; then
+  git -C feeds/packages apply "$rust_llvm_patch"
+fi
+
 # Xray 26.11.9 需要 Go 1.27。沿用官方 25.12 的构建规则，
 # 同步更新工具链目录、包名和版本；不会引入 master buildroot 的宏。
 go_dir=feeds/packages/lang/golang

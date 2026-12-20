@@ -111,7 +111,7 @@ jobs:
         uses: actions/cache@v5
         with:
           path: openwrt/dl
-          key: ${{ runner.os }}-${{ env.REPO_COMMIT }}-dl-${{ hashFiles('package.conf', '01_prepare.sh') }}
+          key: ${{ runner.os }}-${{ env.REPO_COMMIT }}-dl-${{ hashFiles('package.conf', '01_prepare.sh', 'patches/2512/build-system/*.patch') }}
           restore-keys: |
             ${{ runner.os }}-${{ env.REPO_COMMIT }}-dl-
 
