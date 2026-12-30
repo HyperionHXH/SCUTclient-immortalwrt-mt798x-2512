@@ -147,8 +147,9 @@ jobs:
           bash ../06_validate_target_config.sh "$PROFILES"
           bash ../03_validate_packages.sh
 
-      - name: 缓存下载目录
-        uses: actions/cache@v5
+      - name: 恢复下载缓存
+        id: cache-dl
+        uses: actions/cache/restore@v4
         with:
           path: openwrt/dl
           key: ${{ runner.os }}-${{ env.REPO_COMMIT }}-dl-${{ hashFiles('package.conf', '01_prepare.sh', 'patches/2512/build-system/*.patch') }}
@@ -158,10 +159,18 @@ jobs:
       - name: 下载源码包
         run: |
           cd openwrt
-          timeout 30m make download -j8 || {
+          timeout 60m make download -j"$(nproc)" || {
             echo "并行下载失败或超时，改用单线程详细日志重试..."
-            timeout 20m make download -j1 V=s
+            timeout 30m make download -j1 V=s
           }
+
+      - name: 保存下载缓存
+        if: success() && steps.cache-dl.outputs.cache-hit != 'true'
+        continue-on-error: true
+        uses: actions/cache/save@v4
+        with:
+          path: openwrt/dl
+          key: ${{ steps.cache-dl.outputs.cache-primary-key }}
 
       - name: 编译固件
         run: |
