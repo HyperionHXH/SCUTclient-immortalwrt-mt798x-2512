@@ -10,8 +10,9 @@ on:
   workflow_dispatch:
     inputs:
       build_target:
-        description: 单一设备 profile（实验产物，不等于已实机验收）
+        description: 分组名（profile_groups.conf）、单一设备 profile（实验产物，不等于已实机验收）
         required: true
+        default: mt7981-ax3000
         type: string
   workflow_call:
     inputs:
@@ -29,7 +30,7 @@ jobs:
 
     env:
       BUILD_TARGET: ${{ inputs.build_target }}
-      PROFILES: ${{ inputs.build_target }}
+      PROFILES: ""
       ARTIFACT_SUBDIR: mediatek/filogic
       GOPROXY: https://goproxy.cn,direct
 
@@ -37,12 +38,51 @@ jobs:
       - name: 拉取本仓库
         uses: actions/checkout@v5
 
-      - name: 检查单设备参数
+      - name: 解析编译目标
         run: |
-          if [[ ! "$BUILD_TARGET" =~ ^[a-z0-9][a-z0-9_-]*$ ]] || [ "$BUILD_TARGET" = all ]; then
-            echo '只接受一个完整的设备 profile。' >&2
+          set -euo pipefail
+          selected="$BUILD_TARGET"
+          [ -n "$selected" ] || { echo 'build_target 不能为空' >&2; exit 1; }
+          if [ "$selected" = "all" ]; then
+            echo 'all 请通过完整预发布工作流按分组构建。' >&2
             exit 1
           fi
+
+          group_line="$(awk -F'|' -v p="$selected" '
+            /^[[:space:]]*$/ || /^[[:space:]]*#/ { next }
+            {
+              gsub(/^[ \t]+|[ \t]+$/, "", $1)
+              gsub(/^[ \t]+|[ \t]+$/, "", $2)
+              gsub(/^[ \t]+|[ \t]+$/, "", $3)
+              if ($1 == p) { print $1 "|" $2 "|" $3; found=1 }
+            }
+            END { if (!found) exit 1 }
+          ' profile_groups.conf || true)"
+          if [ -n "$group_line" ]; then
+            target="$(printf '%s' "$group_line" | cut -d'|' -f1)"
+            subdir="$(printf '%s' "$group_line" | cut -d'|' -f2)"
+            profiles="$(printf '%s' "$group_line" | cut -d'|' -f3)"
+          else
+            profile_line="$(awk -F'|' -v p="$selected" '
+              /^[[:space:]]*$/ || /^[[:space:]]*#/ { next }
+              {
+                gsub(/^[ \t]+|[ \t]+$/, "", $1)
+                gsub(/^[ \t]+|[ \t]+$/, "", $2)
+                if ($1 == p) { print $1 "|" $2; found=1 }
+              }
+              END { if (!found) exit 1 }
+            ' profiles.conf || true)"
+            [ -n "$profile_line" ] || { echo "未知编译目标：$selected" >&2; exit 1; }
+            target="$(printf '%s' "$profile_line" | cut -d'|' -f1)"
+            subdir="$(printf '%s' "$profile_line" | cut -d'|' -f2)"
+            profiles="$target"
+          fi
+          [ -n "$profiles" ] || { echo "目标没有设备 profile" >&2; exit 1; }
+          echo "BUILD_TARGET=$target" >> "$GITHUB_ENV"
+          echo "ARTIFACT_SUBDIR=$subdir" >> "$GITHUB_ENV"
+          echo "PROFILES=$profiles" >> "$GITHUB_ENV"
+          echo "构建目标：$target"
+          echo "设备 profile：$profiles"
 
       - name: 安装编译依赖
         env:
@@ -139,13 +179,20 @@ jobs:
           target_dir="openwrt/bin/targets/${ARTIFACT_SUBDIR}"
           find "$target_dir" -maxdepth 1 -type f -printf '%p\n' | sort
 
-          mapfile -t images < <(find "$target_dir" -maxdepth 1 -type f \
-            \( -name "*-${BUILD_TARGET}-*factory*" -o -name "*-${BUILD_TARGET}-*sysupgrade*" -o -name "*-${BUILD_TARGET}.manifest" \) | sort)
-          if ! printf '%s\n' "${images[@]}" | grep -Fq '-sysupgrade.'; then
+          mapfile -t profiles < <(printf '%s\n' "$PROFILES" | tr ',' ' ' | xargs -n1)
+          for profile in "${profiles[@]}"; do
+            mapfile -t images < <(find "$target_dir" -maxdepth 1 -type f \
+              \( -name "*-${profile}-*factory*" -o -name "*-${profile}-*sysupgrade*" -o -name "*-${profile}.manifest" \) | sort)
+            if [ "${#images[@]}" -eq 0 ]; then
+              echo "没有找到 $profile 的镜像" >&2
+              exit 1
+            fi
+            cp "${images[@]}" artifact/
+          done
+          if ! find artifact -maxdepth 1 -type f -name '*-sysupgrade.*' | grep -q .; then
             echo "在 $target_dir 下没有找到 sysupgrade 镜像" >&2
             exit 1
           fi
-          cp "${images[@]}" artifact/
           (
             cd artifact
             find . -maxdepth 1 -type f ! -name sha256sums -printf '%P\0' | sort -z | xargs -0 sha256sum > sha256sums
@@ -154,7 +201,10 @@ jobs:
 
           shopt -s nullglob
           manifests=(artifact/*.manifest)
-          test "${#manifests[@]}" -eq 1
+          if [ "${#manifests[@]}" -eq 0 ]; then
+            echo "没有找到设备 manifest" >&2
+            exit 1
+          fi
           bash scripts/package_proxy_addons.sh openwrt "${manifests[0]}" proxy-addon
           (
             cd proxy-addon
@@ -163,8 +213,10 @@ jobs:
           7z t "${image_name}.7z"
           7z t "${image_name}-proxy-addon.7z"
           release_artifacts="${image_name}.7z,${image_name}-proxy-addon.7z"
-          mapfile -t install_images < <(find "$target_dir" -maxdepth 1 -type f -name "*-${BUILD_TARGET}-*" \
-            \( -name '*initramfs*' -o -name '*recovery*' -o -name '*preloader*' -o -name '*bl31*' -o -name '*fip*' -o -name '*gpt*' \) | sort)
+          mapfile -t install_images < <(for profile in "${profiles[@]}"; do
+            find "$target_dir" -maxdepth 1 -type f -name "*-${profile}-*" \
+              \( -name '*initramfs*' -o -name '*recovery*' -o -name '*preloader*' -o -name '*bl31*' -o -name '*fip*' -o -name '*gpt*' \)
+          done | sort)
           if [ "${#install_images[@]}" -gt 0 ]; then
             cp "${install_images[@]}" install-artifact/
             cat > install-artifact/README-install.zh-CN.txt <<'EOF'

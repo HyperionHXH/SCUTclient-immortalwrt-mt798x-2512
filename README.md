@@ -26,6 +26,8 @@
 
 刷机前先读[《RAX3000M SPI-NAND：迁移官方 U-Boot 并安装 25.12.2》](docs/rax3000m-25.12-nand.md)。教程有官方文件与签名、旧 Web 救援、TFTP、配置迁移和回滚步骤；已在官方布局的设备不需要重新刷引导。
 
+HONOR FUR-602/603 先读[《HONOR FUR-602/603：刷入 U-Boot 与 ImmortalWrt 25.12》](docs/fur602-25.12.md)：先备份原厂分区，刷入 hanwckf 多布局 FIP，再在 U-Boot Web 选择 `expand(114m)` 刷 `factory.bin`。
+
 | 设备及布局 | 用哪个工作流 | 验证状态 |
 | --- | --- | --- |
 | RAX3000M，SPI-NAND，已迁移到官方 BL2/FIP 和 UBI `fit` 卷 | [RAX3000M 官方 NAND 兼容构建](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/workflows/rax3000m-official.yml) | 官方原版、TFTP 救援及下列本地集成镜像已验证；每次构建仍须核对产物 |
@@ -34,15 +36,15 @@
 
 官方 NAND 工作流只打包 `cmcc_rax3000m`：保留官方内核和设备树，检查对应内核 ABI、FIT 载荷、关键插件清单、XZ 根文件系统和首启服务。只输出 `.itb`、清单和校验值，不输出引导写入文件，不含用户配置。SCUT Client、自动重启、USB 支持及代理客户端在镜像内，代理不默认启动。构建输入是固定 SHA‑256 的官方文件和[签名插件包仓库](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/releases/tag/rax3000m-25.12.2-apk-inputs)。集成镜像在 Actions 的 Artifacts 下载，不作为已验收 Release 自动发布。
 
-OpenClash 和 Nikki 共用 Mihomo，PassWall 内置 sing-box。独立的 `xray-core`、`hysteria` 及 `v2ray-geoip`、`v2ray-geosite` 随签名插件仓库提供，在 USB 扩容生效后按节点和分流规则的需要安装，不占 NAND。镜像上限为 64 MiB，为救援卷和可写层留出空间。
+PassWall 及其核心（Xray、Sing-box、Hysteria、Geoview、ChinaDNS-NG）直接内置在镜像中。按 FUR-602 的精简插件集，Nikki、OpenClash 和 Mihomo 已从准备脚本、`package.conf` 和校验中移除；仅保留少量可选协议核心作为同次构建的附加包。
 
 **实机验证仅覆盖以下产物**：在一台已迁移到官方启动链的 RAX3000M SPI-NAND 上，用 TFTP 救援启动后检查并写入本地集成 `.itb`。从 NAND 回读的 FIT SHA-256 为 `215afcbffc9cd4fbc018bb46ed7c9c24155fd57db50b97e244d4cef96fc5c507`，与 [Actions 50576380444](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/runs/50576380444) 的镜像一致。已验收开机、LAN、两频 Wi-Fi、LuCI 登录页、SCUT Client 和重启后 USB extroot。[Actions 50581459089](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/runs/50581459089) 已内置 OpenClash 共享核心链接，FIT（SHA‑256 `64cd97eca1bb5660974cb5e1b5c4454f097a517b0cdb1d7f2687ca4b766e2ecf`）和清单与本地同版本逐字节一致，但该文件未单独刷过实机。
 
-源码实验流程在 **Run workflow** 中填写单一 `build_target`（不接受 `all`），例如 `honor_fur-602`、`xiaomi_mi-router-ax3000t`、`xiaomi_mi-router-ax3000t-ubootmod`。可为不同机型分别启动构建，但每轮只出一个 profile。历史 [FUR602 单机型](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/runs/30329308693)和[多 profile](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/runs/34795372223)曾成功出包，不代表当前工具链对所有 profile 均已重新出包或实机启动。Stock、UBI、ubootmod、NAND、eMMC 镜像不一定互通；`profiles.conf` 是候选清单，当前源码产物标记为实验预发行版本。
+源码实验流程在 **Run workflow** 中填写 `build_target`，可以是 `profile_groups.conf` 中的分组名（如 `mt7981-ax3000`，一次编译组内全部设备），也可以是 `profiles.conf` 中的单一 profile（如 `honor_fur-602`）。完整预发布会按分组并行构建。历史 [FUR602 单机型](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/runs/30329308693)和[多 profile](https://github.com/HyperionHXH/SCUTclient-immortalwrt-mt798x-2512/actions/runs/34795372223)曾成功出包，不代表当前工具链对所有 profile 均已重新出包或实机启动。Stock、UBI、ubootmod、NAND、eMMC 镜像不一定互通；`profiles.conf` 是候选清单，当前源码产物标记为实验预发行版本。
 
-**完整预发布**：在 Actions 手动运行「MT798x 25.12 完整预发布」。它为每个候选 profile 分别构建，RAX3000M 官方 NAND 走 ImageBuilder；不发布已知无法启动的 RAX3000M 旧引导镜像。只有所有构建成功才生成一条预发行 Release，源码镜像仍标为实验，不能视为实机验收。单设备入口仍不接受 `all`，push 不会开跑。
+**完整预发布**：在 Actions 手动运行「MT798x 25.12 完整预发布」。它按 `profile_groups.conf` 分组，每组一次 multi-profile 编译，同一组的设备共用工具链和下载缓存；RAX3000M 官方 NAND 走 ImageBuilder；不发布已知无法启动的 RAX3000M 旧引导镜像。只有所有构建成功才生成一条预发行 Release，源码镜像仍标为实验，不能视为实机验收。单设备入口不接受 `all`，push 不会开跑。
 
-镜像保留 LuCI 的英文界面并内置常用简中词条。语言可在「系统 → 系统 → 语言与界面」选择。没有独立词条的插件仍使用自身提供的文本；源码版的 Nikki 简中包随代理附加包交付。
+镜像保留 LuCI 的英文界面并内置常用简中词条。语言可在「系统 → 系统 → 语言与界面」选择。没有独立词条的插件仍使用自身提供的文本。
 
 如果 Release 创建失败，检查仓库设置：
 
@@ -122,9 +124,9 @@ localhostForwarding=true
 
 - WireGuard 的 LuCI 支持是 `luci-proto-wireguard`。
 - Socat 直接选择 `socat`。
-- PassWall 内置 Xray、Sing-box 与规则数据；OpenClash、Nikki、Mihomo 和额外协议核心放在同次构建的 `*-proxy-addon.7z`，不计入刷机镜像，建议在新 extroot 验收后离线安装。不要混用其他构建的附加包或内核模块。
-- PassWall 优先使用供应商提供的 URI/base64 订阅；OpenClash 和 Nikki 优先使用 Mihomo/Clash Meta YAML。旧订阅可从备份取回，但不应盲目还原旧代理的透明代理、DNS 或防火墙选项。只有实际订阅导入成功并从测试客户端访问通过，才算兼容。
-- 先验证关闭代理时的 DNS、校园网和 LAN 管理；用独立测试客户端逐一启用透明代理，其他代理维持关闭。OpenClash 与 Nikki 共用 Mihomo，比较两者时保持同一节点和规则。
+- PassWall 内置 Xray、Sing-box、Hysteria、Geoview 与规则数据；少量额外协议核心放在同次构建的 `*-proxy-addon.7z`，不计入刷机镜像。不要混用其他构建的附加包或内核模块。
+- PassWall 优先使用供应商提供的 URI/base64 订阅。旧订阅可从备份取回，但不应盲目还原旧代理的透明代理、DNS 或防火墙选项。只有实际订阅导入成功并从测试客户端访问通过，才算兼容。
+- 先验证关闭代理时的 DNS、校园网和 LAN 管理；用独立测试客户端逐一启用透明代理，其他代理维持关闭。
 
 23.05 已验证源码状态：
 

@@ -8,35 +8,48 @@ permissions:
   contents: read
 
 jobs:
-  profiles:
+  groups:
     runs-on: ubuntu-22.04
     outputs:
-      experimental: ${{ steps.list.outputs.experimental }}
+      matrix: ${{ steps.matrix.outputs.matrix }}
     steps:
       - uses: actions/checkout@v5
-      - id: list
+      - name: 按 profile_groups.conf 生成编译矩阵
+        id: matrix
         run: |
           set -euo pipefail
-          experimental=$(awk -F'|' '!/^#/ && NF>1 && $1!="cmcc_rax3000m" && $1!="cmcc_rax3000m-nand-legacy" {print $1}' profiles.conf |
-            jq -Rsc 'split("\n") | map(select(length>0))')
-          jq -e 'length > 0 and length == (unique | length) and all(.[]; test("^[a-z0-9][a-z0-9_-]*$") and . != "all")' <<< "$experimental"
-          echo "experimental=$experimental" >> "$GITHUB_OUTPUT"
+          awk -F'|' '
+            /^[[:space:]]*$/ || /^[[:space:]]*#/ { next }
+            {
+              gsub(/^[ \t]+|[ \t]+$/, "", $1)
+              gsub(/^[ \t]+|[ \t]+$/, "", $2)
+              gsub(/^[ \t]+|[ \t]+$/, "", $3)
+              if ($1 == "" || $2 == "" || $3 == "") { print "profile_groups.conf 行格式无效：" $0 > "/dev/stderr"; exit 1 }
+              printf "%s{\"target\":\"%s\",\"artifact_subdir\":\"%s\",\"profiles\":\"%s\"}", sep, $1, $2, $3
+              sep=","
+            }
+            END { printf "\n" }
+          ' profile_groups.conf > matrix-items.json
+          test -s matrix-items.json
+          jq -e 'type == "array" and length > 0' <(printf '[%s]' "$(cat matrix-items.json)")
+          printf '{"include":[%s]}' "$(cat matrix-items.json)" > matrix.json
+          echo "matrix=$(cat matrix.json)" >> "$GITHUB_OUTPUT"
+          cat matrix.json
 
   official-nand:
     uses: ./.github/workflows/rax3000m-official.yml
 
   experimental:
-    needs: profiles
+    needs: groups
     permissions:
       contents: write
     strategy:
       fail-fast: false
       max-parallel: 3
-      matrix:
-        profile: ${{ fromJSON(needs.profiles.outputs.experimental) }}
+      matrix: ${{ fromJSON(needs.groups.outputs.matrix) }}
     uses: ./.github/workflows/mt798x.yml
     with:
-      build_target: ${{ matrix.profile }}
+      build_target: ${{ matrix.target }}
 
   publish:
     needs: [official-nand, experimental]
@@ -57,5 +70,5 @@ jobs:
           test "${#assets[@]}" -gt 0
           gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --prerelease --latest=false --title "$TAG" \
-            --notes 'RAX3000M 官方 SPI-NAND 使用官方内核打包。其他镜像为按机型分别构建的实验产物，尚未逐台实机验收。旧引导 RAX3000M NAND 不在发布范围。不要混刷不同设备和分区布局。' \
+            --notes 'RAX3000M 官方 SPI-NAND 使用官方内核打包。其他镜像按 profile_groups.conf 分组多设备构建，尚未逐台实机验收。旧引导 RAX3000M NAND 不在发布范围。不要混刷不同设备和分区布局。' \
             "${assets[@]}"

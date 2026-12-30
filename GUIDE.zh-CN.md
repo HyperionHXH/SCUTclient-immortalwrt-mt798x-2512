@@ -27,7 +27,7 @@
 
 - WireGuard 的 LuCI 支持是 `luci-proto-wireguard`。
 - Socat 直接选择 `socat`。
-- PassWall 内置；OpenClash、Nikki 和共享的 Mihomo 核心由同次构建的签名附加包提供。
+- PassWall 及其核心（Xray、Sing-box、Hysteria、Geoview、ChinaDNS-NG）内置；Nikki、OpenClash 和 Mihomo 已移除，避免占用 FUR-602 有限的闪存和内存。
 
 ## 设备 Profile
 

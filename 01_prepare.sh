@@ -70,19 +70,8 @@ for makefile in package/passwall-packages/*/Makefile; do
 done
 rm -rf feeds/luci/applications/{luci-app-passwall,luci-app-openclash,luci-app-nikki} feeds/luci/themes/luci-theme-argon
 clone_pinned Openwrt-Passwall/openwrt-passwall e4b4564e867e170708c122ab21481b4966401afd package/passwall
-clone_pinned vernesong/OpenClash e553e82e01c697aefbe1555261a503f425e00ccd package/openclash  # v0.48.002
-clone_pinned nikkinikki-org/OpenWrt-nikki 2f47af550bc2562f103b4966f494e456b0e0b931 package/nikki  # v1.27.0 / Mihomo v1.19.35
-rm -rf package/nikki/mihomo-alpha feeds/packages/net/{nikki,mihomo,mihomo-meta,mihomo-alpha}
-
-# OpenClash 默认在持久目录找 Clash Meta；与 Nikki 共用同一份已签名 Mihomo。
-openclash_makefile=package/openclash/luci-app-openclash/Makefile
-sed -i \
-  -e '/^PKG_BUILD_DIR:=/a PKG_BUILD_DEPENDS:=luci-base/host' \
-  -e 's/^\([[:space:]]*DEPENDS:=\)/\1+mihomo-meta /' \
-  -e '/luasrc\/\* .*\/usr\/lib\/lua\/luci\//a\	$(INSTALL_DIR) $(1)/etc/openclash/core\n\tln -s /usr/bin/mihomo $(1)/etc/openclash/core/clash_meta' \
-  "$openclash_makefile"
-grep -Fq '+mihomo-meta' "$openclash_makefile"
-grep -Fq 'ln -s /usr/bin/mihomo $(1)/etc/openclash/core/clash_meta' "$openclash_makefile"
+# 精简插件集：不再准备 OpenClash / Nikki / Mihomo；同时清掉 feeds 中可能残留的同名包。
+rm -rf package/openclash package/nikki feeds/packages/net/{nikki,mihomo,mihomo-meta,mihomo-alpha}
 
 clone_pinned jerrykuku/luci-theme-argon 0968f7ab22571b45ab28b3950b566740dc303062 package/luci-theme-argon
 clone_pinned hanwckf/luci-app-scutclient "$SCUTCLIENT_COMMIT" feeds/luci/applications/luci-app-scutclient

@@ -81,5 +81,9 @@ iptables_provider="$(find_enabled iptables iptables-nft iptables-legacy || true)
 require_disabled luci-app-tailscale
 require_disabled luci-app-tailscale-community
 require_disabled tailscale
+require_disabled luci-app-nikki
+require_disabled luci-i18n-nikki-zh-cn
+require_disabled luci-app-openclash
+require_disabled mihomo-meta
 
-echo "已验证 $requested 个请求的包：SQM 及其依赖已启用（tc: $tc_provider，iptables: $iptables_provider），Tailscale 已移除。"
+echo "已验证 $requested 个请求的包：SQM 及其依赖已启用（tc: $tc_provider，iptables: $iptables_provider），Tailscale / Nikki / OpenClash 已移除。"
