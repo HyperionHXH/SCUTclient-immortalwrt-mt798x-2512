@@ -193,13 +193,20 @@ jobs:
             echo "在 $target_dir 下没有找到 sysupgrade 镜像" >&2
             exit 1
           fi
+          shopt -s nullglob
+          manifests=(artifact/*.manifest)
+          if [ "${#manifests[@]}" -eq 0 ]; then
+            target_manifests=("$target_dir"/*.manifest)
+            if [ "${#target_manifests[@]}" -gt 0 ]; then
+              cp "${target_manifests[@]}" artifact/
+            fi
+          fi
           (
             cd artifact
             find . -maxdepth 1 -type f ! -name sha256sums -printf '%P\0' | sort -z | xargs -0 sha256sum > sha256sums
             7z a -t7z -m0=lzma2 -mx=9 -md=256m -mfb=273 -ms=on -mmt=on -myx=9 "../${image_name}.7z" .
           )
 
-          shopt -s nullglob
           manifests=(artifact/*.manifest)
           if [ "${#manifests[@]}" -eq 0 ]; then
             echo "没有找到设备 manifest" >&2
