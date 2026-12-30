@@ -156,6 +156,19 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ env.REPO_COMMIT }}-dl-
 
+      - name: 导入预置 dl 缓存
+        if: steps.cache-dl.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view dl-cache-25.12.2 --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            mkdir -p /tmp/dlparts
+            gh release download dl-cache-25.12.2 --repo "${{ github.repository }}" \
+              --pattern 'dl.tar.zst.part-*' --dir /tmp/dlparts --clobber
+            cat /tmp/dlparts/dl.tar.zst.part-* | tar --zstd -xf - -C openwrt
+            rm -rf /tmp/dlparts
+          fi
+
       - name: 下载源码包
         run: |
           cd openwrt
